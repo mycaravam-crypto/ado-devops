@@ -101,6 +101,7 @@ public static class Program
             ("build", "list") => BuildCommands.ListAsync(ctx),
             ("build", "show") => BuildCommands.ShowAsync(ctx),
             ("build", "run") => BuildCommands.RunAsync(ctx),
+            ("wiki", _) => WikiCommands.RunAsync(ctx),
             _ => throw AdoException.Usage($"unknown command '{string.Join(' ', a.Positional.Take(2))}'. Run '{(Help.For(a.At(0)) is null ? "ado" : $"ado {a.At(0)}")} --help'."),
         };
     }

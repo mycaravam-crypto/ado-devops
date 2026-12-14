@@ -20,6 +20,7 @@ public static class Help
           testplan  list, show, export, import, coverage, progress, report, trace-export
           metrics   monthly PR throughput and duration dashboard by Area Path
           build     list, show, run
+          wiki      list, page list, page show, page create, page edit
 
         Inside a cloned Azure DevOps repository, project and repository are detected
         from the origin remote. Otherwise pass --project <name> and --repo <name>,
@@ -59,7 +60,7 @@ public static class Help
           ado auth logout               remove stored credentials (~/.ado/config.json)
 
         The token needs the scopes Code read & write, Work items read & write,
-        Build read & execute and, for testplan, Test management read. Instead of logging in, CI can set ADO_SERVER and ADO_PAT.
+        Build read & execute, for testplan Test management read and, for wiki, Wiki read & write. Instead of logging in, CI can set ADO_SERVER and ADO_PAT.
 
         Examples:
           ado auth login https://tfs.company.local/tfs/DefaultCollection
@@ -318,6 +319,40 @@ public static class Help
           ado build run 12 --branch feature/login
         """;
 
+    const string Wiki = """
+        ado wiki - wikis and wiki pages
+
+        Usage:
+          ado wiki list                 wikis of the project: the project wiki and code wikis
+          ado wiki page list [path]     paths of the page and every page below it (default: all)
+          ado wiki page show <path>     the page's Markdown as stored; --json adds its version (eTag)
+          ado wiki page create <path>   create a page (parent pages must exist)
+          ado wiki page edit <path>     replace the content of an existing page
+              --file <file>             the new Markdown; - reads stdin
+              --content <text>          the new Markdown, given inline
+              --if-match <eTag>         (edit) only save if the page is still at this version, e.g. the
+                                        eTag 'page show --json' printed before you edited the file
+              --comment <text>          the change message saved with the page
+              --dry-run                 report what would change, save nothing
+
+        Options for every subcommand:
+          --wiki <name|id>              default: the project wiki, else the project's only wiki
+          --branch <branch>             branch of a code wiki (default: its first published one)
+
+        Page paths start at the wiki root, e.g. /Home or "/Release notes/2026". An edit
+        never overwrites a change someone else saved in between: the server refuses it
+        (exit 6, conflict); show the page again and redo the change. Unchanged content
+        is not saved. A code wiki's page is a commit to its branch.
+
+        Examples:
+          ado wiki page list
+          ado wiki page show /Home --json > home.json
+          ado wiki page show /Home > home.md && $EDITOR home.md
+          ado wiki page edit /Home --file home.md --if-match <eTag from home.json> --comment "Fix links"
+          ado wiki page create "/Release notes/v1.2" --file notes.md
+          ado wiki page edit /Runbook --wiki Docs.wiki --branch main --file runbook.md --dry-run
+        """;
+
     /// <summary>The help page of a command group ("pr", "workitem", ...), or null for an unknown one.</summary>
     public static string? For(string? command) => command switch
     {
@@ -330,6 +365,7 @@ public static class Help
         "testplan" => TestPlan,
         "metrics" => Metrics,
         "build" => Build,
+        "wiki" => Wiki,
         _ => null,
     };
 }

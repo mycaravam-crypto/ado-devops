@@ -27,7 +27,7 @@ dotnet publish src/AdoCli -c Release -r win-x64 --self-contained false -p:Publis
 Step by step for bash and PowerShell: [docs/install.md](docs/install.md).
 
 Then log in with a personal access token (scopes: Code read & write, Work items read & write, Build read & execute,
-Test management read):
+Test management read, and Wiki read & write for `ado wiki`):
 
 ```bash
 ado auth login https://tfs.company.local/tfs/DefaultCollection   # prompts for the PAT; in CI: echo "$PAT" | ado auth login <url>
@@ -59,6 +59,8 @@ elsewhere pass `--project` and `--repo`. `ado <command> --help` lists every opti
 | `testplan coverage\|progress` | Requirement coverage by Area Path; test-point progress and trends (text, JSON, HTML) |
 | `testplan trace-export` | Read-only test traceability snapshot for docwizz (`ado.test-traceability/v2`) |
 | `build list\|show\|run` | Builds; `run <definition-id> [--branch b]` queues one |
+| `wiki list` | Wikis of the project: the project wiki and code wikis |
+| `wiki page list\|show\|create\|edit` | Wiki pages; `edit` never overwrites a newer version (`--if-match`, `--dry-run`) |
 
 ```bash
 ado pr list --mine
@@ -69,7 +71,7 @@ ado pr context 142 | jq '.workItems'
 
 Details and examples: [pull requests and commits](docs/pull-requests.md), [work items](docs/work-items.md) (filters,
 bulk edits, requirement context, search), [test plans](docs/test-plans.md) (the JSON file, import rules, coverage,
-progress).
+progress), [wiki](docs/wiki.md) (choosing a wiki, safe edits).
 
 Global flags: `--json` (data on stdout, messages on stderr), `--debug` (HTTP log, never credentials), `--insecure`,
 `--ca-cert`, `--proxy`. Test plan commands always use REST API 5.0, which Azure DevOps Server 2020 needs for them.

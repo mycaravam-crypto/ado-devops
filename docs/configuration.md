@@ -2,7 +2,7 @@
 
 ## Authentication
 
-Create a personal access token (PAT) in Azure DevOps Server (scopes: Code read & write, Work items read & write, Build read & execute, and Test management read for `ado testplan`), then:
+Create a personal access token (PAT) in Azure DevOps Server (scopes: Code read & write, Work items read & write, Build read & execute, Test management read for `ado testplan`, and Wiki read & write for `ado wiki`), then:
 
 ```bash
 ado auth login https://tfs.company.local/tfs/DefaultCollection   # prompts for the PAT

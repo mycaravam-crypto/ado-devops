@@ -155,3 +155,16 @@ public sealed record WorkItemTemplate(Guid Id, string Name, string? Description,
 public sealed record TeamRef(Guid Id, string Name);
 
 public sealed record Project(Guid Id, string Name, TeamRef? DefaultTeam);
+
+/// <summary>A wiki of a project: Type is "projectWiki" (the default wiki) or "codeWiki" (published from a folder of a Git repository).</summary>
+public sealed record Wiki(Guid Id, string Name, string Type, Guid? RepositoryId = null, string? MappedPath = null, string? RemoteUrl = null, List<WikiVersion>? Versions = null)
+{
+    /// <summary>True for a wiki published from a repository folder; its pages are read and written on a branch.</summary>
+    public bool IsCodeWiki => Type.Equals("codeWiki", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>A published branch of a code wiki, e.g. "main".</summary>
+public sealed record WikiVersion(string Version);
+
+/// <summary>A wiki page; <see cref="Content"/> is only set when it was asked for, <see cref="SubPages"/> only with a recursion level.</summary>
+public sealed record WikiPage(string Path, int? Id = null, string? Content = null, string? GitItemPath = null, bool IsParentPage = false, int? Order = null, string? RemoteUrl = null, List<WikiPage>? SubPages = null);

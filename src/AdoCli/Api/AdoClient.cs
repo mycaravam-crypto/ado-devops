@@ -352,6 +352,60 @@ public sealed class AdoClient
     public Task<Build> QueueBuildAsync(string project, int definitionId, string? sourceBranch) =>
         SendAsync<Build>(HttpMethod.Post, Url(project, "build/builds"), new { definition = new { id = definitionId }, sourceBranch });
 
+    /// <summary>The wikis of the project: its project wiki, if one was created, and every published code wiki.</summary>
+    public async Task<List<Wiki>> GetWikisAsync(string project) =>
+        (await SendAsync<ListResponse<Wiki>>(HttpMethod.Get, Url(project, "wiki/wikis"))).Value;
+
+    /// <summary>A wiki by name or id.</summary>
+    public Task<Wiki> GetWikiAsync(string project, string wiki) =>
+        SendAsync<Wiki>(HttpMethod.Get, Url(project, $"wiki/wikis/{Uri.EscapeDataString(wiki)}"));
+
+    /// <summary>
+    /// The pages URL of a wiki for one page path; <paramref name="version"/> is the branch of a code wiki, which the server
+    /// needs to read or write its pages (a project wiki has none).
+    /// </summary>
+    public string WikiPageUrl(string project, Wiki wiki, string path, string? version, string query = "")
+    {
+        var q = $"path={Uri.EscapeDataString(path)}";
+        if (version is not null)
+            q += $"&versionDescriptor.version={Uri.EscapeDataString(version)}&versionDescriptor.versionType=branch";
+        if (query.Length > 0)
+            q += "&" + query;
+        return Url(project, $"wiki/wikis/{wiki.Id}/pages", q);
+    }
+
+    /// <summary>A page with its content and its version (the ETag the server sends), which an update must name.</summary>
+    public async Task<(WikiPage Page, string? ETag)> GetWikiPageAsync(string project, Wiki wiki, string path, string? version)
+    {
+        string? etag = null;
+        var page = await SendAsync<WikiPage>(HttpMethod.Get, WikiPageUrl(project, wiki, path, version, "includeContent=true"),
+            onResponse: r => etag = ETagOf(r));
+        return (page, etag);
+    }
+
+    /// <summary>The page and every page below it, as a tree in <see cref="WikiPage.SubPages"/>; no content.</summary>
+    public Task<WikiPage> GetWikiPageTreeAsync(string project, Wiki wiki, string path, string? version) =>
+        SendAsync<WikiPage>(HttpMethod.Get, WikiPageUrl(project, wiki, path, version, "recursionLevel=full"));
+
+    /// <summary>
+    /// Creates a page (<paramref name="etag"/> null) or replaces the content of an existing one at version <paramref name="etag"/>;
+    /// the server answers 412, a conflict, if the page changed since that version. Returns the saved page and its new version.
+    /// </summary>
+    public async Task<(WikiPage Page, string? ETag)> PutWikiPageAsync(string project, Wiki wiki, string path, string? version, string content, string? etag, string? comment = null)
+    {
+        var url = WikiPageUrl(project, wiki, path, version, comment is { Length: > 0 } c ? $"comment={Uri.EscapeDataString(c)}" : "");
+        var headers = etag is null ? null : new Dictionary<string, string> { ["If-Match"] = QuotedETag(etag) };
+        string? saved = null;
+        var page = await SendAsync<WikiPage>(HttpMethod.Put, url, new { content }, onResponse: r => saved = ETagOf(r), headers: headers);
+        return (page, saved);
+    }
+
+    // The server sends ETag: "<version>"; commands show and accept it without the quotes.
+    static string? ETagOf(HttpResponseMessage r) =>
+        r.Headers.ETag?.Tag.Trim('"') ?? (r.Headers.TryGetValues("ETag", out var v) ? v.FirstOrDefault()?.Trim('"') : null);
+
+    static string QuotedETag(string etag) => etag.StartsWith('"') ? etag : $"\"{etag}\"";
+
     /// <summary>Pages through a list with $top/$skip until the server returns a short page or <paramref name="limit"/> items are read.</summary>
     async Task<List<T>> PageAsync<T>(string project, string path, string query, int? limit, int pageSize = 100, string? apiVersion = null)
     {
@@ -378,9 +432,10 @@ public sealed class AdoClient
     }
 
     /// <summary>Sends one request, with <paramref name="body"/> serialized as JSON under <paramref name="contentType"/> (JSON Patch for work items), and deserializes the JSON answer; HTTP errors and rejected credentials become an <see cref="AdoException"/> with a matching exit code. <paramref name="onResponse"/> sees the successful response first, e.g. to read paging headers.</summary>
-    public async Task<T> SendAsync<T>(HttpMethod method, string url, object? body = null, string contentType = "application/json", Action<HttpResponseMessage>? onResponse = null)
+    public async Task<T> SendAsync<T>(HttpMethod method, string url, object? body = null, string contentType = "application/json", Action<HttpResponseMessage>? onResponse = null,
+        IReadOnlyDictionary<string, string>? headers = null)
     {
-        using var response = await SendCoreAsync(method, url, body, contentType);
+        using var response = await SendCoreAsync(method, url, body, contentType, headers);
         onResponse?.Invoke(response);
         try
         {
@@ -400,9 +455,11 @@ public sealed class AdoClient
     }
 
     /// <summary>Sends one request; the caller disposes the successful response. Errors become an <see cref="AdoException"/>.</summary>
-    async Task<HttpResponseMessage> SendCoreAsync(HttpMethod method, string url, object? body, string contentType)
+    async Task<HttpResponseMessage> SendCoreAsync(HttpMethod method, string url, object? body, string contentType, IReadOnlyDictionary<string, string>? headers = null)
     {
         using var request = new HttpRequestMessage(method, url);
+        foreach (var (name, value) in headers ?? new Dictionary<string, string>())
+            request.Headers.TryAddWithoutValidation(name, value);
         if (body is not null)
             request.Content = new StringContent(JsonSerializer.Serialize(body, Json.Options), Encoding.UTF8, contentType);
 
@@ -443,7 +500,8 @@ public sealed class AdoClient
             403 => new($"permission denied{detail}", AdoException.Permission),
             404 => new($"not found{detail}", AdoException.NotFound),
             407 => new(Proxy.AuthRequired),
-            // 412: a JSON Patch "test" operation failed, e.g. the work item is no longer at the expected revision.
+            // 412: a JSON Patch "test" operation failed, e.g. the work item is no longer at the expected revision,
+            // or an If-Match version is no longer current, e.g. someone else saved the wiki page.
             409 or 412 => new($"conflict{detail}", AdoException.Conflict),
             429 => new("rate limited by Azure DevOps Server; try again later"),
             >= 500 => new($"Azure DevOps Server error ({code}){detail}"),

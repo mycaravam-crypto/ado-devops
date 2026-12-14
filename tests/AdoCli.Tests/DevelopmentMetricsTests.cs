@@ -335,4 +335,50 @@ public sealed class DevelopmentMetricsTests
         Assert.Equal(3, writer.ToString().Count(c => c == '\r'));
         Assert.EndsWith("100% (2/2)\n", writer.ToString());
     }
+
+    [Fact]
+    public void StageProgressTerminatesUnfinishedInteractiveLineBeforeNextStage()
+    {
+        using var writer = new StringWriter();
+        var progress = DevelopmentMetrics.StageProgress(writer, true);
+        progress("Story links", 1, 4);
+        progress("Test plans", 0, 0);
+        var lines = writer.ToString().Split('\n');
+        Assert.StartsWith("\rStory links:", lines[0]);
+        Assert.StartsWith("\rTest plans:", lines[1]);
+        Assert.Equal("", lines[2]);
+    }
+
+    [Fact]
+    public void MonthFilterUsesUtcEventMonthsAndPreservesJsonContract()
+    {
+        var opened = new DateTimeOffset(2026, 10, 1, 0, 30, 0, TimeSpan.FromHours(2));
+        var closed = new DateTimeOffset(2026, 11, 1, 0, 30, 0, TimeSpan.FromHours(2));
+        var pr = Pr(1, opened, closed);
+        var detail = DevelopmentMetrics.Detail(pr, 1);
+        Assert.Equal("2026-09", detail.OpenedMonth);
+        Assert.Equal("2026-10", detail.ClosedMonth);
+        Assert.True(detail.HasValidDuration);
+        Assert.False(DevelopmentMetrics.Detail(Pr(2, opened, null), 1).HasValidDuration);
+        Assert.False(DevelopmentMetrics.Detail(Pr(3, closed, opened), 1).HasValidDuration);
+        var json = System.Text.Json.JsonSerializer.Serialize(detail);
+        Assert.DoesNotContain("OpenedMonth", json);
+        Assert.DoesNotContain("ClosedMonth", json);
+        Assert.DoesNotContain("HasValidDuration", json);
+        var report = DevelopmentMetrics.WithPullRequests(
+            DevelopmentMetrics.Aggregate("Project", "Area", 2, closed, [pr], 0), [detail]);
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("data-opened-month=\"2026-09\"", html);
+        Assert.Contains("data-closed-month=\"2026-10\"", html);
+        Assert.Contains("data-valid-duration=\"true\"", html);
+        Assert.Contains("id=\"metric-reset\"", html);
+        Assert.Contains("aria-pressed=\"false\" data-period=\"2026-09\"", html);
+        Assert.Contains("selected.has(period)", html);
+        Assert.Contains("selected.delete(period)", html);
+        Assert.Contains("selected.clear()", html);
+        Assert.Contains("selectedMonths.size === 0", html);
+        Assert.Contains("matchesMonth && row.textContent", html);
+        Assert.Contains("new CustomEvent('metric-month-filter'", html);
+        Assert.Contains("document.addEventListener('metric-month-filter'", html);
+    }
 }

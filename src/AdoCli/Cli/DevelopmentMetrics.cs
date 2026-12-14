@@ -12,7 +12,15 @@ public static class DevelopmentMetrics
     public sealed record Month(string Period, int Opened, int Closed, double? AverageDays);
     public sealed record TestMetrics(int UserStories, int UserStoriesWithoutTests, int LinkedUserStories,
         int TestCases, int TestPlans, int UnassignedTestCases);
-    public sealed record PrDetail(int PrId, string Title, string CreatedBy, string SourceBranch, string TargetBranch, int? Commits, string ApprovedBy = "", string ClosedBy = "");
+    public sealed record PrDetail(int PrId, string Title, string CreatedBy, string SourceBranch, string TargetBranch, int? Commits, string ApprovedBy = "", string ClosedBy = "")
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string OpenedMonth { get; init; } = "";
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string ClosedMonth { get; init; } = "";
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasValidDuration { get; init; }
+    }
     public sealed record Report(string Format, string Project, string Area, DateTimeOffset GeneratedAt,
         int Months, int MatchedPullRequests, int UnlinkedPullRequests, int Opened, int Closed,
         double? AverageDays, IReadOnlyList<Month> Timeline,
@@ -23,7 +31,9 @@ public static class DevelopmentMetrics
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
         IEnumerable<PullRequest> matched, int unlinked)
     {
-        var start = new DateTimeOffset(generatedAt.Year, generatedAt.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1 - months);
+        // Month buckets are UTC (as are the per-PR month keys used by the HTML month filter).
+        var utc = generatedAt.ToUniversalTime();
+        var start = new DateTimeOffset(utc.Year, utc.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1 - months);
         var end = start.AddMonths(months);
         var prs = matched.ToList();
         var rows = new List<Month>();
@@ -124,7 +134,12 @@ public static class DevelopmentMetrics
         new(pr.PullRequestId, pr.Title, pr.CreatedBy.DisplayName, pr.SourceRefName, pr.TargetRefName, commits,
             string.Join(", ", (pr.Reviewers ?? []).Where(r => r.Vote is 10 or 5)
                 .Select(r => r.DisplayName).Distinct(StringComparer.OrdinalIgnoreCase)),
-            pr.ClosedBy?.DisplayName ?? "");
+            pr.ClosedBy?.DisplayName ?? "")
+        {
+            OpenedMonth = pr.CreationDate?.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "",
+            ClosedMonth = pr.ClosedDate?.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "",
+            HasValidDuration = pr.CreationDate is { } created && pr.ClosedDate is { } closed && closed >= created
+        };
 
     public static double? AverageDays(IEnumerable<PullRequest> prs)
     {
@@ -298,7 +313,10 @@ public static class DevelopmentMetrics
             .Append("<div class=\"scroll\"><table id=\"pr-table\"><thead><tr><th>PR ID</th><th>Title</th><th>Created by</th>")
             .Append("<th>Source branch</th><th>Target branch</th><th>Approved by</th><th>Closed by</th></tr></thead><tbody>");
         foreach (var pr in report.PullRequests ?? [])
-            sb.Append("<tr><td>").Append(pr.PrId).Append("</td><td>").Append(E(pr.Title))
+            sb.Append("<tr data-opened-month=\"").Append(E(pr.OpenedMonth))
+                .Append("\" data-closed-month=\"").Append(E(pr.ClosedMonth))
+                .Append("\" data-valid-duration=\"").Append(pr.HasValidDuration ? "true" : "false")
+                .Append("\"><td>").Append(pr.PrId).Append("</td><td>").Append(E(pr.Title))
                 .Append("</td><td>").Append(E(pr.CreatedBy)).Append("</td><td>")
                 .Append(E(pr.SourceBranch)).Append("</td><td>").Append(E(pr.TargetBranch))
                 .Append("</td><td>").Append(E(string.IsNullOrEmpty(pr.ApprovedBy) ? "—" : pr.ApprovedBy))
@@ -328,6 +346,7 @@ public static class DevelopmentMetrics
               const next = document.getElementById('pr-table-next');
               const pageLabel = document.getElementById('pr-table-page');
               let page = 0, sortColumn = -1, descending = false;
+              let selectedMonths = new Set(), selectedMetric = 'opened';
               const headers = [...table.tHead.rows[0].cells];
               headers.forEach((th, column) => {
                 const button = document.createElement('button');
@@ -341,7 +360,12 @@ public static class DevelopmentMetrics
               });
               function update() {
                 const query = filter.value.trim().toLowerCase();
-                const filtered = rows.filter(row => row.textContent.toLowerCase().includes(query));
+                const filtered = rows.filter(row => {
+                  const period = selectedMetric === 'opened' ? row.dataset.openedMonth : row.dataset.closedMonth;
+                  const matchesMonth = selectedMonths.size === 0 || (selectedMonths.has(period) &&
+                    (selectedMetric !== 'duration' || row.dataset.validDuration === 'true'));
+                  return matchesMonth && row.textContent.toLowerCase().includes(query);
+                });
                 if (sortColumn >= 0) {
                   filtered.sort((a, b) => {
                     const left = a.cells[sortColumn].textContent.trim();
@@ -365,6 +389,11 @@ public static class DevelopmentMetrics
                 headers.forEach((th, i) => th.setAttribute('aria-sort',
                   i === sortColumn ? (descending ? 'descending' : 'ascending') : 'none'));
               }
+              document.addEventListener('metric-month-filter', event => {
+                selectedMonths = new Set(event.detail.months);
+                selectedMetric = event.detail.metric;
+                page = 0; update();
+              });
               filter.addEventListener('input', () => { page = 0; update(); });
               size.addEventListener('change', () => { page = 0; update(); });
               previous.addEventListener('click', () => { if (page > 0) { page--; update(); } });
@@ -483,25 +512,27 @@ public static class DevelopmentMetrics
     {
         var sb = new StringBuilder();
         sb.Append("<section aria-label=\"Monthly KPI chart\"><h2>Interactive monthly trend</h2>")
-            .Append("<p class=\"muted\">Choose a metric; hover over a bar or select a month to inspect values.</p>")
+            .Append("<p class=\"muted\">Choose a metric and select one or more months to filter the pull request table below. Opened uses creation month; Closed and Average days use closure month (Average days includes valid durations only).</p>")
             .Append("<div class=\"metric-controls\"><button type=\"button\" class=\"metric-choice\" data-metric=\"opened\" aria-pressed=\"true\">Opened</button>")
             .Append("<button type=\"button\" class=\"metric-choice\" data-metric=\"closed\" aria-pressed=\"false\">Closed</button>")
-            .Append("<button type=\"button\" class=\"metric-choice\" data-metric=\"duration\" aria-pressed=\"false\">Average days to close</button></div>")
+            .Append("<button type=\"button\" class=\"metric-choice\" data-metric=\"duration\" aria-pressed=\"false\">Average days to close</button><button type=\"button\" id=\"metric-reset\" class=\"metric-choice\">Reset months</button></div>")
             .Append("<div id=\"metric-chart\" class=\"metric-chart\" role=\"group\" aria-label=\"Monthly metric values\">");
         foreach (var month in report.Timeline)
         {
-            sb.Append("<button type=\"button\" class=\"metric-month\" data-period=\"")
+            sb.Append("<button type=\"button\" class=\"metric-month\" aria-pressed=\"false\" data-period=\"")
                 .Append(month.Period).Append("\" data-opened=\"").Append(month.Opened)
                 .Append("\" data-closed=\"").Append(month.Closed).Append("\" data-duration=\"")
                 .Append(month.AverageDays?.ToString("0.#", CultureInfo.InvariantCulture) ?? "")
                 .Append("\"><span class=\"metric-amount\"></span><span class=\"metric-column\"><span class=\"metric-fill\"></span></span>")
                 .Append("<span class=\"metric-period\">").Append(month.Period).Append("</span></button>");
         }
-        sb.Append("</div><p id=\"metric-selection\" class=\"muted\" aria-live=\"polite\">Select a month for details.</p></section>");
+        sb.Append("</div><p id=\"metric-selection\" class=\"muted\" aria-live=\"polite\">All months · no month filter.</p></section>");
         sb.Append("""
             <style>
               .metric-controls{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
               .metric-choice{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+              .metric-choice:disabled{opacity:.45;cursor:default}
+              .metric-choice:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
               .metric-choice[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:700}
               .metric-chart{display:flex;gap:8px;overflow-x:auto;align-items:stretch;padding:12px 0 8px;border-bottom:1px solid var(--line)}
               .metric-month{font:inherit;cursor:pointer;flex:1 0 56px;min-width:56px;max-width:120px;display:flex;flex-direction:column;align-items:center;gap:6px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);padding:8px 3px}
@@ -517,8 +548,21 @@ public static class DevelopmentMetrics
               const chart = document.getElementById('metric-chart');
               if (!chart) return;
               const months = [...chart.querySelectorAll('.metric-month')];
-              const choices = [...document.querySelectorAll('.metric-choice')];
+              const choices = [...document.querySelectorAll('.metric-choice[data-metric]')];
               const detail = document.getElementById('metric-selection');
+              const reset = document.getElementById('metric-reset');
+              const selected = new Set();
+              let activeMetric = 'opened';
+              function applyFilter() {
+                months.forEach(node => node.setAttribute('aria-pressed', String(selected.has(node.dataset.period))));
+                reset.disabled = selected.size === 0;
+                detail.textContent = selected.size === 0 ? 'All months · no month filter.' :
+                  'Selected: ' + [...selected].sort().join(', ') + ' · ' +
+                  (activeMetric === 'opened' ? 'Opened' : activeMetric === 'closed' ? 'Closed' : 'Average days to close');
+                document.dispatchEvent(new CustomEvent('metric-month-filter', {
+                  detail: { months: [...selected], metric: activeMetric }
+                }));
+              }
               const value = (node, metric) => Number(node.dataset[metric] || 0);
               function render(metric) {
                 const max = Math.max(1, ...months.map(node => value(node, metric)));
@@ -531,12 +575,19 @@ public static class DevelopmentMetrics
                   node.title = node.dataset.period + ': ' + (isDuration ? 'Average days' : metric) + ' ' + (isDuration ? (node.dataset.duration || 'n/a') : amount);
                 });
               }
-              choices.forEach(button => button.addEventListener('click', () => render(button.dataset.metric)));
-              months.forEach(node => node.addEventListener('click', () => {
-                months.forEach(other => other.setAttribute('aria-pressed', String(other === node)));
-                detail.textContent = node.dataset.period + ': opened ' + node.dataset.opened + ', closed ' + node.dataset.closed + ', average days ' + (node.dataset.duration || 'n/a');
+              choices.forEach(button => button.addEventListener('click', () => {
+                activeMetric = button.dataset.metric;
+                render(activeMetric);
+                applyFilter();
               }));
-              render('opened');
+              months.forEach(node => node.addEventListener('click', () => {
+                const period = node.dataset.period;
+                if (selected.has(period)) selected.delete(period); else selected.add(period);
+                applyFilter();
+              }));
+              reset.addEventListener('click', () => { selected.clear(); applyFilter(); });
+              render(activeMetric);
+              applyFilter();
             })();
             </script>
             """);
@@ -555,9 +606,7 @@ public static class DevelopmentMetrics
             var percent = total == 0 ? 100 : done * 100 / total;
             if (done != total && percent / ProgressUpdateIntervalPercent == lastPercent / ProgressUpdateIntervalPercent) return;
             lastPercent = percent;
-            var width = ProgressBarWidth;
-            var filled = percent * width / 100;
-            var line = $"[{new string('#', filled)}{new string('-', width - filled)}] {percent,3}% ({done}/{total}) matched: {matched}, unlinked: {unlinked}";
+            var line = $"{Bar(percent)} ({done}/{total}) matched: {matched}, unlinked: {unlinked}";
             if (interactive)
             {
                 writer.Write("\r" + line + (done == total ? "\n" : ""));
@@ -567,16 +616,26 @@ public static class DevelopmentMetrics
         };
     }
 
+    private static string Bar(int percent)
+    {
+        var filled = Math.Clamp(percent, 0, 100) * ProgressBarWidth / 100;
+        return $"[{new string('#', filled)}{new string('-', ProgressBarWidth - filled)}] {percent,3}%";
+    }
+
     /// <summary>Render labelled stage progress, with bounded log output and no stdout writes.</summary>
     public static Action<string, int, int> StageProgress(TextWriter writer, bool interactive)
     {
         string? lastStage = null;
         var lastBucket = -1;
         var lastLength = 0;
+        var lineOpen = false;
         return (stage, done, total) =>
         {
             if (stage != lastStage)
             {
+                // Never let a new stage overwrite an unfinished interactive line.
+                if (lineOpen) writer.Write("\n");
+                lineOpen = false;
                 lastStage = stage;
                 lastBucket = -1;
                 lastLength = 0;
@@ -585,12 +644,12 @@ public static class DevelopmentMetrics
             var bucket = percent / ProgressUpdateIntervalPercent;
             if (done != total && bucket == lastBucket) return;
             lastBucket = bucket;
-            var filled = percent * ProgressBarWidth / 100;
-            var line = $"{stage}: [{new string('#', filled)}{new string('-', ProgressBarWidth - filled)}] {percent,3}% ({done}/{total})";
+            var line = $"{stage}: {Bar(percent)} ({done}/{total})";
             if (interactive)
             {
                 writer.Write("\r" + line.PadRight(lastLength) + (done == total ? "\n" : ""));
                 lastLength = line.Length;
+                lineOpen = done != total;
                 writer.Flush();
             }
             else writer.WriteLine(line);

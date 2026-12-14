@@ -50,7 +50,7 @@ public static class DevelopmentMetrics
             .Select(r => TestPlanCoverage.LinkedId(r.Url)).OfType<int>().ToHashSet();
 
     /// <summary>Area-scoped test inventory at report generation time; test plans count when they contain at least one test case from the area.</summary>
-    public static async Task<TestMetrics> CollectTestMetricsAsync(AdoClient client, string project, string area, Action<string>? progress = null)
+    public static async Task<TestMetrics> CollectTestMetricsAsync(AdoClient client, string project, string area, Action<string>? progress = null, Action<string, int, int>? stageProgress = null)
     {
         area = NormalizeAreaPath(area);
         var storyIds = (await client.QueryWorkItemIdsAsync(project, new WorkItemFilter
@@ -65,12 +65,15 @@ public static class DevelopmentMetrics
         })).ToHashSet();
         var linkedCaseIds = new HashSet<int>();
         var uncovered = 0;
+        var storiesChecked = 0;
+        stageProgress?.Invoke("Story links", 0, storyIds.Count);
         foreach (var id in storyIds)
         {
             var story = await client.GetWorkItemWithRelationsAsync(id);
             var linked = LinkedTestCaseIds(story);
             if (linked.Count == 0) uncovered++;
             linkedCaseIds.UnionWith(linked);
+            stageProgress?.Invoke("Story links", ++storiesChecked, storyIds.Count);
         }
         var testIds = areaCaseIds.Union(linkedCaseIds).ToHashSet();
         progress?.Invoke($"Found {storyIds.Count} user stories, {areaCaseIds.Count} test cases inside area, " +
@@ -79,6 +82,8 @@ public static class DevelopmentMetrics
         var plans = await client.GetTestPlansAsync(project);
         var matchingPlans = 0;
         var assignedCases = new HashSet<int>();
+        var plansChecked = 0;
+        stageProgress?.Invoke("Test plans", 0, plans.Count);
         foreach (var plan in plans)
         {
             var hasCases = false;
@@ -93,6 +98,7 @@ public static class DevelopmentMetrics
                     }
             }
             if (hasCases) matchingPlans++;
+            stageProgress?.Invoke("Test plans", ++plansChecked, plans.Count);
         }
         progress?.Invoke($"Checked {plans.Count} plans; {matchingPlans} include test cases from the area.");
         return new(storyIds.Count, uncovered, storyIds.Count - uncovered,
@@ -561,6 +567,36 @@ public static class DevelopmentMetrics
         };
     }
 
+    /// <summary>Render labelled stage progress, with bounded log output and no stdout writes.</summary>
+    public static Action<string, int, int> StageProgress(TextWriter writer, bool interactive)
+    {
+        string? lastStage = null;
+        var lastBucket = -1;
+        var lastLength = 0;
+        return (stage, done, total) =>
+        {
+            if (stage != lastStage)
+            {
+                lastStage = stage;
+                lastBucket = -1;
+                lastLength = 0;
+            }
+            var percent = total == 0 ? 100 : (int)(100L * done / total);
+            var bucket = percent / ProgressUpdateIntervalPercent;
+            if (done != total && bucket == lastBucket) return;
+            lastBucket = bucket;
+            var filled = percent * ProgressBarWidth / 100;
+            var line = $"{stage}: [{new string('#', filled)}{new string('-', ProgressBarWidth - filled)}] {percent,3}% ({done}/{total})";
+            if (interactive)
+            {
+                writer.Write("\r" + line.PadRight(lastLength) + (done == total ? "\n" : ""));
+                lastLength = line.Length;
+                writer.Flush();
+            }
+            else writer.WriteLine(line);
+        };
+    }
+
     public static async Task<int> RunAsync(Context ctx)
     {
         var area = ctx.Args.Get("--area");
@@ -614,6 +650,8 @@ public static class DevelopmentMetrics
         Console.Error.WriteLine($"Fetching commit counts for {matched.Count} PRs...");
         var inventory = new List<PrDetail>();
         var commitErrors = 0;
+        var stageProgress = StageProgress(Console.Error, !Console.IsErrorRedirected);
+        stageProgress("Commit counts", 0, matched.Count);
         for (var i = 0; i < matched.Count; i++)
         {
             var pr = matched[i];
@@ -621,8 +659,7 @@ public static class DevelopmentMetrics
             try { commitCount = (await ctx.Client.GetPullRequestCommitsAsync(pr)).Count; }
             catch (AdoException) { commitCount = null; commitErrors++; }
             inventory.Add(Detail(pr, commitCount));
-            if ((i + 1) % 25 == 0 || i + 1 == matched.Count)
-                Console.Error.WriteLine($"Commit counts: {i + 1}/{matched.Count} PRs checked");
+            stageProgress("Commit counts", i + 1, matched.Count);
         }
         if (commitErrors > 0)
             Console.Error.WriteLine($"Warning: commit counts unavailable for {commitErrors} PRs.");
@@ -632,7 +669,7 @@ public static class DevelopmentMetrics
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");
             Console.Error.WriteLine("Collecting area test coverage metrics...");
             report = report with { Tests = await CollectTestMetricsAsync(ctx.Client, project, selectedAreaForTests,
-                message => Console.Error.WriteLine(message)) };
+                message => Console.Error.WriteLine(message), stageProgress) };
         }
         Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} report...");
         var output = format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report);

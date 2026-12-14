@@ -31,7 +31,9 @@ public static class DevelopmentMetrics
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
         IEnumerable<PullRequest> matched, int unlinked)
     {
-        var start = new DateTimeOffset(generatedAt.Year, generatedAt.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1 - months);
+        // Month buckets are UTC (as are the per-PR month keys used by the HTML month filter).
+        var utc = generatedAt.ToUniversalTime();
+        var start = new DateTimeOffset(utc.Year, utc.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1 - months);
         var end = start.AddMonths(months);
         var prs = matched.ToList();
         var rows = new List<Month>();

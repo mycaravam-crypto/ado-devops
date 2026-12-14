@@ -323,7 +323,7 @@ public sealed class DevelopmentMetricsTests
         Assert.DoesNotContain("ClosedMonth", json);
         Assert.DoesNotContain("HasValidDuration", json);
         var report = DevelopmentMetrics.WithPullRequests(
-            DevelopmentMetrics.Aggregate("Project", "Area", 2, closed.ToUniversalTime(), [pr], 0), [detail]);
+            DevelopmentMetrics.Aggregate("Project", "Area", 2, closed, [pr], 0), [detail]);
         var html = DevelopmentMetrics.Html(report);
         Assert.Contains("data-opened-month=\"2026-09\"", html);
         Assert.Contains("data-closed-month=\"2026-10\"", html);

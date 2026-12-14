@@ -305,4 +305,34 @@ public sealed class DevelopmentMetricsTests
         Assert.Empty(DevelopmentMetrics.LinkedTestCaseIds(new WorkItem(101, [])));
     }
 
+
+    [Fact]
+    public void StageProgressThrottlesRedirectedOutputAndReportsEmptyStages()
+    {
+        using var writer = new StringWriter();
+        var progress = DevelopmentMetrics.StageProgress(writer, false);
+        for (var i = 0; i <= 100; i++) progress("Commit counts", i, 100);
+        progress("Story links", 0, 0);
+        progress("Test plans", 0, 2);
+        progress("Test plans", 1, 2);
+        progress("Test plans", 2, 2);
+        var output = writer.ToString();
+        Assert.Contains("Commit counts: [####################] 100% (100/100)", output);
+        Assert.Contains("Story links: [####################] 100% (0/0)", output);
+        Assert.Contains("Test plans: [##########----------]  50% (1/2)", output);
+        Assert.Equal(21, output.Split('\n').Count(line => line.StartsWith("Commit counts:")));
+        Assert.DoesNotContain("\r", output.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void StageProgressRefreshesInteractiveLineAndTerminatesOnCompletion()
+    {
+        using var writer = new StringWriter();
+        var progress = DevelopmentMetrics.StageProgress(writer, true);
+        progress("Commit counts", 0, 2);
+        progress("Commit counts", 1, 2);
+        progress("Commit counts", 2, 2);
+        Assert.Equal(3, writer.ToString().Count(c => c == '\r'));
+        Assert.EndsWith("100% (2/2)\n", writer.ToString());
+    }
 }

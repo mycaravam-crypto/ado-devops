@@ -7,7 +7,7 @@ using System.Text.Json;
 using AdoCli.Api;
 
 /// <summary>Area-scoped PR metrics, based only on explicitly linked work items.</summary>
-public static class DevelopmentMetrics
+public static partial class DevelopmentMetrics
 {
     /// <summary>One UTC calendar month; <see cref="Partial"/> marks the month that contains the report time.</summary>
     public sealed record Month(string Period, int Opened, int Closed, double? AverageDays, double? MedianDays = null,
@@ -16,9 +16,10 @@ public static class DevelopmentMetrics
         int TestCases, int TestPlans, int UnassignedTestCases,
         int? StoriesWithAcceptanceCriteria = null, int? StoriesWithoutAcceptanceCriteria = null,
         int? StoriesWithoutAcceptanceCriteriaAndTests = null,
-        IReadOnlyList<StoryGap>? StoriesMissingAcceptanceCriteriaAndTests = null);
+        IReadOnlyList<StoryGap>? StoriesMissingAcceptanceCriteriaAndTests = null,
+        IReadOnlyList<StoryReadiness>? StoryInventory = null);
     /// <summary>A user story with neither acceptance criteria nor explicit test case links.</summary>
-    public sealed record StoryGap(int Id, string Title);
+    public sealed record StoryGap(int Id, string Title, string? Url = null);
     /// <summary>Stories listed in the HTML gap list; JSON keeps all of them.</summary>
     public const int StoryGapDisplayLimit = 50;
     public sealed record PrDetail(int PrId, string Title, string CreatedBy, string SourceBranch, string TargetBranch, int? Commits, string ApprovedBy = "", string ClosedBy = "")
@@ -114,17 +115,20 @@ public static class DevelopmentMetrics
         var uncovered = 0;
         var missingCriteria = 0;
         var missingBoth = new List<StoryGap>();
+        var storyInventory = new List<StoryReadiness>();
         var storiesChecked = 0;
         stageProgress?.Invoke("Story links", 0, storyIds.Count);
         foreach (var id in storyIds)
         {
             var story = await client.GetWorkItemWithRelationsAsync(id);
             var linked = LinkedTestCaseIds(story);
+            var readiness = DescribeStory(story, linked, client.Server, project);
+            storyInventory.Add(readiness);
             if (linked.Count == 0) uncovered++;
-            if (!HasAcceptanceCriteria(story))
+            if (!readiness.HasCriteria)
             {
                 missingCriteria++;
-                if (linked.Count == 0) missingBoth.Add(new(story.Id, story.Field("System.Title")));
+                if (linked.Count == 0) missingBoth.Add(new(story.Id, story.Field("System.Title"), readiness.Url));
             }
             linkedCaseIds.UnionWith(linked);
             stageProgress?.Invoke("Story links", ++storiesChecked, storyIds.Count);
@@ -158,7 +162,7 @@ public static class DevelopmentMetrics
         progress?.Invoke($"Checked {plans.Count} plans; {matchingPlans} include test cases from the area.");
         return new(storyIds.Count, uncovered, storyIds.Count - uncovered,
             testIds.Count, matchingPlans, testIds.Count - assignedCases.Count,
-            storyIds.Count - missingCriteria, missingCriteria, missingBoth.Count, missingBoth);
+            storyIds.Count - missingCriteria, missingCriteria, missingBoth.Count, missingBoth, storyInventory.OrderBy(story => story.Id).ToArray());
     }
 
     /// <summary>Attach PR inventory and total commit count; unavailable counts are excluded from the average.</summary>
@@ -372,7 +376,7 @@ public static class DevelopmentMetrics
                     sb.Append("<details class=\"story-gaps\"><summary>Stories missing both (").Append(gaps.Count)
                         .Append(")</summary><ul>");
                     foreach (var gap in gaps.OrderBy(g => g.Id).Take(StoryGapDisplayLimit))
-                        sb.Append("<li>#").Append(gap.Id).Append(' ').Append(E(gap.Title)).Append("</li>");
+                        sb.Append("<li>").Append(StoryLink(gap.Url, $"#{gap.Id} {gap.Title}")).Append("</li>");
                     sb.Append("</ul>");
                     if (gaps.Count > StoryGapDisplayLimit)
                         sb.Append("<p class=\"muted\">").Append(gaps.Count - StoryGapDisplayLimit)
@@ -381,6 +385,8 @@ public static class DevelopmentMetrics
                 }
             }
         }
+        if (report.Tests?.StoryInventory is { } stories)
+            sb.Append(StoryInventoryHtml(stories));
         sb.Append("<h2>Monthly pull requests</h2><div class=\"legend\"><span><i class=\"swatch opened\"></i>Opened</span><span><i class=\"swatch closed\"></i>Closed</span></div>")
             .Append("<div class=\"scroll\"><table><thead><tr><th>Month (UTC)</th><th>Opened</th><th>Closed</th><th>Net change</th><th>Closed / opened</th><th>Average days to close</th><th>Median days</th><th>Volume</th></tr></thead><tbody>");
         foreach (var m in report.Timeline)

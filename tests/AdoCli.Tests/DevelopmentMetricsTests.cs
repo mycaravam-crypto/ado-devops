@@ -499,4 +499,69 @@ public sealed class DevelopmentMetricsTests
         Assert.Contains("<td data-sort=\"\">—</td>", html);
         Assert.Contains("'sort' in leftCell.dataset", html);
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" \t\r\n", false)]
+    [InlineData("<p><br></p><div>&nbsp;&#160;</div>", false)]
+    [InlineData("<div>&#8203;</div>", false)]
+    [InlineData("<!-- hidden --><style>p { color: red; }</style>", false)]
+    [InlineData("<script>hidden</script>", false)]
+    [InlineData("<img src=\"\">", false)]
+    [InlineData("Given a valid request", true)]
+    [InlineData("<ul><li>Return a confirmation</li></ul>", true)]
+    [InlineData("&lt;required&gt;", true)]
+    [InlineData("<img src=\"https://example.invalid/criteria.png\">", true)]
+    public void AcceptanceCriteriaDistinguishContentFromEmptyHtml(string? value, bool expected)
+    {
+        var story = new WorkItem(1, new()
+        {
+            ["Microsoft.VSTS.Common.AcceptanceCriteria"] =
+                System.Text.Json.JsonSerializer.SerializeToElement(value)
+        });
+        Assert.Equal(expected, DevelopmentMetrics.HasAcceptanceCriteria(story));
+    }
+
+    [Fact]
+    public void MissingAcceptanceCriteriaFieldIsEmpty()
+    {
+        Assert.False(DevelopmentMetrics.HasAcceptanceCriteria(new WorkItem(1, [])));
+    }
+
+    [Fact]
+    public void DashboardShowsAcceptanceCriteriaCountsAndCombinedGap()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0) with
+        {
+            Tests = new DevelopmentMetrics.TestMetrics(555, 314, 241, 653, 1, 51, 420, 135, 80)
+        };
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("Acceptance criteria completeness", html);
+        Assert.Contains("75.7%", html);
+        Assert.Contains("420 stories with acceptance criteria", html);
+        Assert.Contains("135 without", html);
+        Assert.Contains("24.3% of user stories lack acceptance criteria", html);
+        Assert.Contains("80 lack both acceptance criteria and explicit test case links", html);
+        Assert.Contains("not the quality or testability", html);
+        var json = System.Text.Json.JsonSerializer.Serialize(report.Tests);
+        Assert.Contains("\"StoriesWithAcceptanceCriteria\":420", json);
+        Assert.Contains("\"StoriesWithoutAcceptanceCriteria\":135", json);
+        Assert.Contains("\"StoriesWithoutAcceptanceCriteriaAndTests\":80", json);
+    }
+
+    [Fact]
+    public void AcceptanceCriteriaCoverageHandlesEmptyAndUnavailableSnapshots()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        var empty = DevelopmentMetrics.Html(report with { Tests = new(0, 0, 0, 0, 0, 0, 0, 0, 0) });
+        Assert.Contains("Acceptance criteria completeness", empty);
+        Assert.Contains("n/a", empty);
+        Assert.DoesNotContain("NaN", empty);
+        Assert.DoesNotContain("Infinity", empty);
+        var unknown = DevelopmentMetrics.Html(report with { Tests = new(1, 1, 0, 0, 0, 0) });
+        Assert.DoesNotContain("Acceptance criteria completeness", unknown);
+    }
 }

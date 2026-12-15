@@ -624,7 +624,7 @@ public sealed class DevelopmentMetricsTests
             ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(
                 criteria ? "<ul><li>CSV contains headers</li><li>Only matching records</li></ul>" : "<p>&nbsp;</p>")
         });
-        var result = DevelopmentMetrics.DescribeStory(story, tests ? [7, 7] : [], "https://dev.azure.com/org", "Project");
+        var result = DevelopmentMetrics.DescribeStory(story, tests ? [7, 7] : [], "https://dev.azure.com/org");
         Assert.Equal(category, result.Category);
         Assert.Equal(criteria, result.HasCriteria);
         Assert.Equal(tests ? 1 : 0, result.LinkedTests.Count);
@@ -654,8 +654,8 @@ public sealed class DevelopmentMetricsTests
             ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(
                 "<p>Return &lt;value&gt;</p><script>alert(1)</script>")
         });
-        var candidate = DevelopmentMetrics.DescribeStory(story, [], "https://dev.azure.com/org", "Project");
-        var linked = DevelopmentMetrics.DescribeStory(story with { Id = 43 }, [99], "https://dev.azure.com/org", "Project");
+        var candidate = DevelopmentMetrics.DescribeStory(story, [], "https://dev.azure.com/org");
+        var linked = DevelopmentMetrics.DescribeStory(story with { Id = 43 }, [99], "https://dev.azure.com/org");
         var html = DevelopmentMetrics.StoryInventoryHtml([candidate, linked]);
         Assert.Contains("1 / 1", html);
         Assert.Contains("100%", html);
@@ -673,5 +673,33 @@ public sealed class DevelopmentMetricsTests
         var json = System.Text.Json.JsonSerializer.Serialize(candidate);
         Assert.Contains("\"VerificationObjectives\"", json);
         Assert.Contains("\"Category\":\"design-candidate\"", json);
+    }
+
+    private static WorkItem StoryWithCriteria(int id, string criteria) => new(id, new()
+    {
+        ["System.Title"] = System.Text.Json.JsonSerializer.SerializeToElement("Story " + id),
+        ["System.State"] = System.Text.Json.JsonSerializer.SerializeToElement("Active"),
+        ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(criteria)
+    });
+
+    [Fact]
+    public void CriteriaTableCellsAndBlockElementsStaySeparate()
+    {
+        var story = StoryWithCriteria(1,
+            "<table><tr><th>Given</th><th>Then</th></tr><tr><td>a cart</td><td>a total</td></tr></table>" +
+            "<blockquote>Quoted rule</blockquote><pre>Exact output</pre>");
+        var result = DevelopmentMetrics.DescribeStory(story, [], "https://dev.azure.com/org");
+        Assert.Equal(["Given\tThen", "a cart\ta total", "Quoted rule", "Exact output"], result.VerificationObjectives);
+    }
+
+    [Fact]
+    public void StoryInventoryShowsEmptyStateAndIsOmittedWithoutStories()
+    {
+        Assert.Equal("", DevelopmentMetrics.StoryInventoryHtml([]));
+        var reviewed = DevelopmentMetrics.DescribeStory(StoryWithCriteria(1, "Works"), [5], "https://dev.azure.com/org");
+        var html = DevelopmentMetrics.StoryInventoryHtml([reviewed]);
+        Assert.Contains("id=\"story-empty\" class=\"muted\" hidden", html);
+        Assert.Contains("getElementById('story-empty').hidden = visible !== 0", html);
+        Assert.Contains("<th aria-sort=\"ascending\"><button type=\"button\" data-sort=\"id\">", html);
     }
 }

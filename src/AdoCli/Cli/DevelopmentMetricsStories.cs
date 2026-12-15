@@ -24,13 +24,15 @@ public static partial class DevelopmentMetrics
     }
 
     private static readonly Regex CriteriaBreaks = new(
-        @"<(?:br\b[^>]*|/(?:p|div|li|tr|h[1-6])\s*)>", RegexOptions.IgnoreCase);
+        @"<(?:br\b[^>]*|/(?:p|div|li|tr|h[1-6]|blockquote|pre|dt|dd)\s*)>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // Keep table cells (e.g. Given/When/Then tables) apart instead of running their text together.
+    private static readonly Regex CriteriaCells = new(@"</t[dh]\s*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public static StoryReadiness DescribeStory(WorkItem story, IEnumerable<int> linkedIds, string server, string project)
+    public static StoryReadiness DescribeStory(WorkItem story, IEnumerable<int> linkedIds, string server)
     {
         var hasCriteria = HasAcceptanceCriteria(story);
         var html = HiddenMarkup.Replace(story.Field("Microsoft.VSTS.Common.AcceptanceCriteria"), "");
-        var text = WebUtility.HtmlDecode(Tags.Replace(CriteriaBreaks.Replace(html, "\n"), ""));
+        var text = WebUtility.HtmlDecode(Tags.Replace(CriteriaCells.Replace(CriteriaBreaks.Replace(html, "\n"), "\t"), ""));
         var lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim()).Where(line => line.Any(c => !char.IsWhiteSpace(c) &&
                 char.GetUnicodeCategory(c) != UnicodeCategory.Format)).ToArray();
@@ -61,6 +63,7 @@ public static partial class DevelopmentMetrics
     public static string StoryInventoryHtml(IReadOnlyList<StoryReadiness> stories)
     {
         static string E(string value) => WebUtility.HtmlEncode(value);
+        if (stories.Count == 0) return "";
         var candidates = stories.Count(s => s.Category == "design-candidate");
         var withoutTests = stories.Count(s => s.LinkedTests.Count == 0);
         var sb = new StringBuilder("<section id=\"story-inventory\"><h2>Test design candidates</h2>");
@@ -89,7 +92,7 @@ public static partial class DevelopmentMetrics
         sb.Append("""
             </select><span id="story-count" aria-live="polite"></span></div>
             <div class="scroll"><table id="story-table"><thead><tr>
-            <th><button type="button" data-sort="id">ID</button></th>
+            <th aria-sort="ascending"><button type="button" data-sort="id">ID</button></th>
             <th><button type="button" data-sort="title">User story</button></th>
             <th><button type="button" data-sort="state">State</button></th>
             <th><button type="button" data-sort="tests">Linked tests</button></th>
@@ -137,7 +140,7 @@ public static partial class DevelopmentMetrics
             sb.Append("</details></td></tr>");
         }
         sb.Append("""
-            </tbody></table></div></section>
+            </tbody></table></div><p id="story-empty" class="muted" hidden>No stories match these filters. Choose "All stories" or clear the search to see more.</p></section>
             <style>
             .story-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
             .story-tools input,.story-tools select,#story-table button{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:5px}
@@ -170,6 +173,7 @@ public static partial class DevelopmentMetrics
                 });
                 rows.forEach(row => table.tBodies[0].appendChild(row));
                 count.textContent = visible + ' / ' + rows.length + ' stories';
+                document.getElementById('story-empty').hidden = visible !== 0;
               }
               table.querySelectorAll('button[data-sort]').forEach(button => button.addEventListener('click', () => {
                 const key = button.dataset.sort;

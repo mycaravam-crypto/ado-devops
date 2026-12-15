@@ -122,7 +122,7 @@ public static partial class DevelopmentMetrics
         {
             var story = await client.GetWorkItemWithRelationsAsync(id);
             var linked = LinkedTestCaseIds(story);
-            var readiness = DescribeStory(story, linked, client.Server, project);
+            var readiness = DescribeStory(story, linked, client.Server);
             storyInventory.Add(readiness);
             if (linked.Count == 0) uncovered++;
             if (!readiness.HasCriteria)

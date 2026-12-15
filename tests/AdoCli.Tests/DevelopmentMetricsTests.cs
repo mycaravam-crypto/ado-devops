@@ -538,7 +538,7 @@ public sealed class DevelopmentMetricsTests
             Tests = new DevelopmentMetrics.TestMetrics(555, 314, 241, 653, 1, 51, 420, 135, 80)
         };
         var html = DevelopmentMetrics.Html(report);
-        Assert.Contains("Acceptance criteria completeness", html);
+        Assert.Contains("Acceptance criteria present", html);
         Assert.Contains("75.7%", html);
         Assert.Contains("420 stories with acceptance criteria", html);
         Assert.Contains("135 without", html);
@@ -557,11 +557,56 @@ public sealed class DevelopmentMetricsTests
         var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
             new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
         var empty = DevelopmentMetrics.Html(report with { Tests = new(0, 0, 0, 0, 0, 0, 0, 0, 0) });
-        Assert.Contains("Acceptance criteria completeness", empty);
+        Assert.Contains("Acceptance criteria present", empty);
         Assert.Contains("n/a", empty);
         Assert.DoesNotContain("NaN", empty);
         Assert.DoesNotContain("Infinity", empty);
         var unknown = DevelopmentMetrics.Html(report with { Tests = new(1, 1, 0, 0, 0, 0) });
-        Assert.DoesNotContain("Acceptance criteria completeness", unknown);
+        Assert.DoesNotContain("Acceptance criteria present", unknown);
+    }
+
+    [Fact]
+    public void AcceptanceCriteriaInsightIsOmittedWhenEveryStoryHasCriteria()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        var html = DevelopmentMetrics.Html(report with { Tests = new(4, 0, 4, 4, 1, 0, 4, 0, 0) });
+        Assert.Contains("Acceptance criteria present", html);
+        Assert.DoesNotContain("lack acceptance criteria", html);
+        Assert.DoesNotContain("lack both", html);
+    }
+
+    [Fact]
+    public void SingleStoryMissingBothUsesSingularAndIsListed()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        var html = DevelopmentMetrics.Html(report with
+        {
+            Tests = new(4, 1, 3, 3, 1, 0, 2, 2, 1, [new(42, "<Checkout> flow")])
+        });
+        Assert.Contains("1 lacks both acceptance criteria", html);
+        Assert.Contains("Stories missing both (1)", html);
+        Assert.Contains("<li>#42 &lt;Checkout&gt; flow</li>", html);
+        Assert.DoesNotContain("<Checkout>", html);
+        Assert.DoesNotContain("not apply", html);
+    }
+
+    [Fact]
+    public void StoryGapListIsCappedInHtmlButCompleteInJson()
+    {
+        var gaps = Enumerable.Range(1, DevelopmentMetrics.StoryGapDisplayLimit + 5)
+            .Select(id => new DevelopmentMetrics.StoryGap(id, "Story " + id)).Reverse().ToList();
+        var tests = new DevelopmentMetrics.TestMetrics(gaps.Count, gaps.Count, 0, 0, 0, 0, 0, gaps.Count, gaps.Count, gaps);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0) with { Tests = tests };
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("<li>#1 Story 1</li>", html);
+        Assert.Contains($"<li>#{DevelopmentMetrics.StoryGapDisplayLimit} Story", html);
+        Assert.DoesNotContain($"<li>#{DevelopmentMetrics.StoryGapDisplayLimit + 1} Story", html);
+        Assert.Contains("5 more not shown; the JSON output lists every story.", html);
+        Assert.Contains("No story has a value in the Acceptance Criteria field", html);
+        var json = System.Text.Json.JsonSerializer.Serialize(tests);
+        Assert.Contains($"\"Id\":{gaps.Count}", json);
     }
 }

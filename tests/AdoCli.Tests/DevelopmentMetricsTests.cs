@@ -381,4 +381,53 @@ public sealed class DevelopmentMetricsTests
         Assert.Contains("new CustomEvent('metric-month-filter'", html);
         Assert.Contains("document.addEventListener('metric-month-filter'", html);
     }
+
+    [Theory]
+    [InlineData(0, 0, null)]
+    [InlineData(0, 10, 0.0)]
+    [InlineData(12, 10, 120.0)]
+    [InlineData(3, 4, 75.0)]
+    public void RatiosHandleEmptyAndUnequalVolumes(int numerator, int denominator, double? expected)
+    {
+        Assert.Equal(expected, DevelopmentMetrics.Ratio(numerator, denominator));
+    }
+
+    [Fact]
+    public void SmarterDashboardShowsRatiosAndTraceabilityWithoutClaimingExecutionCoverage()
+    {
+        var now = new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1, now, [], 0) with
+        {
+            Opened = 485, Closed = 473, Merged = 453, Abandoned = 20,
+            AverageDays = 12.5, MedianDays = 3, OpenAtEnd = 23,
+            Tests = new DevelopmentMetrics.TestMetrics(555, 314, 241, 653, 1, 51)
+        };
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("97.5% of opening volume", html);
+        Assert.Contains("95.8% of closed PRs", html);
+        Assert.Contains("4.2% of closed PRs", html);
+        Assert.Contains("+12 net change", html);
+        Assert.Contains("43.4%", html);
+        Assert.Contains("92.2%", html);
+        Assert.Contains("56.6% of user stories", html);
+        Assert.Contains("not execution or code coverage", html);
+        Assert.Contains("Closure ratio", html);
+        Assert.Contains("Median days", html);
+    }
+
+    [Fact]
+    public void MonthlyMedianUsesValidClosuresAndEmptyMonthsHaveNoMedian()
+    {
+        var now = new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        var start = now.AddDays(-15);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 2, now,
+            [Pr(1, start, start.AddDays(1)), Pr(2, start, start.AddDays(5)),
+             Pr(3, start, start.AddDays(-1))], 0);
+        Assert.Null(report.Timeline[0].MedianDays);
+        Assert.Equal(3, report.Timeline[1].MedianDays);
+        var html = DevelopmentMetrics.Html(report with { Tests = new(0, 0, 0, 0, 0, 0) });
+        Assert.Contains("n/a", html);
+        Assert.DoesNotContain("NaN", html);
+        Assert.DoesNotContain("Infinity", html);
+    }
 }

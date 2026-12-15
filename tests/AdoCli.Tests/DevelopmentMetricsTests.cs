@@ -499,4 +499,179 @@ public sealed class DevelopmentMetricsTests
         Assert.Contains("<td data-sort=\"\">—</td>", html);
         Assert.Contains("'sort' in leftCell.dataset", html);
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" \t\r\n", false)]
+    [InlineData("<p><br></p><div>&nbsp;&#160;</div>", false)]
+    [InlineData("<div>&#8203;</div>", false)]
+    [InlineData("<!-- hidden --><style>p { color: red; }</style>", false)]
+    [InlineData("<script>hidden</script>", false)]
+    [InlineData("<img src=\"\">", false)]
+    [InlineData("Given a valid request", true)]
+    [InlineData("<ul><li>Return a confirmation</li></ul>", true)]
+    [InlineData("&lt;required&gt;", true)]
+    [InlineData("<img src=\"https://example.invalid/criteria.png\">", true)]
+    public void AcceptanceCriteriaDistinguishContentFromEmptyHtml(string? value, bool expected)
+    {
+        var story = new WorkItem(1, new()
+        {
+            ["Microsoft.VSTS.Common.AcceptanceCriteria"] =
+                System.Text.Json.JsonSerializer.SerializeToElement(value)
+        });
+        Assert.Equal(expected, DevelopmentMetrics.HasAcceptanceCriteria(story));
+    }
+
+    [Fact]
+    public void MissingAcceptanceCriteriaFieldIsEmpty()
+    {
+        Assert.False(DevelopmentMetrics.HasAcceptanceCriteria(new WorkItem(1, [])));
+    }
+
+    [Fact]
+    public void DashboardShowsAcceptanceCriteriaCountsAndCombinedGap()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0) with
+        {
+            Tests = new DevelopmentMetrics.TestMetrics(555, 314, 241, 653, 1, 51, 420, 135, 80)
+        };
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("Acceptance criteria present", html);
+        Assert.Contains("75.7%", html);
+        Assert.Contains("420 stories with acceptance criteria", html);
+        Assert.Contains("135 without", html);
+        Assert.Contains("24.3% of user stories lack acceptance criteria", html);
+        Assert.Contains("80 lack both acceptance criteria and explicit test case links", html);
+        Assert.Contains("not the quality or testability", html);
+        var json = System.Text.Json.JsonSerializer.Serialize(report.Tests);
+        Assert.Contains("\"StoriesWithAcceptanceCriteria\":420", json);
+        Assert.Contains("\"StoriesWithoutAcceptanceCriteria\":135", json);
+        Assert.Contains("\"StoriesWithoutAcceptanceCriteriaAndTests\":80", json);
+    }
+
+    [Fact]
+    public void AcceptanceCriteriaCoverageHandlesEmptyAndUnavailableSnapshots()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        var empty = DevelopmentMetrics.Html(report with { Tests = new(0, 0, 0, 0, 0, 0, 0, 0, 0) });
+        Assert.Contains("Acceptance criteria present", empty);
+        Assert.Contains("n/a", empty);
+        Assert.DoesNotContain("NaN", empty);
+        Assert.DoesNotContain("Infinity", empty);
+        var unknown = DevelopmentMetrics.Html(report with { Tests = new(1, 1, 0, 0, 0, 0) });
+        Assert.DoesNotContain("Acceptance criteria present", unknown);
+    }
+
+    [Fact]
+    public void AcceptanceCriteriaInsightIsOmittedWhenEveryStoryHasCriteria()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        var html = DevelopmentMetrics.Html(report with { Tests = new(4, 0, 4, 4, 1, 0, 4, 0, 0) });
+        Assert.Contains("Acceptance criteria present", html);
+        Assert.DoesNotContain("lack acceptance criteria", html);
+        Assert.DoesNotContain("lack both", html);
+    }
+
+    [Fact]
+    public void SingleStoryMissingBothUsesSingularAndIsListed()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        var html = DevelopmentMetrics.Html(report with
+        {
+            Tests = new(4, 1, 3, 3, 1, 0, 2, 2, 1, [new(42, "<Checkout> flow")])
+        });
+        Assert.Contains("1 lacks both acceptance criteria", html);
+        Assert.Contains("Stories missing both (1)", html);
+        Assert.Contains("<li>#42 &lt;Checkout&gt; flow</li>", html);
+        Assert.DoesNotContain("<Checkout>", html);
+        Assert.DoesNotContain("not apply", html);
+    }
+
+    [Fact]
+    public void StoryGapListIsCappedInHtmlButCompleteInJson()
+    {
+        var gaps = Enumerable.Range(1, DevelopmentMetrics.StoryGapDisplayLimit + 5)
+            .Select(id => new DevelopmentMetrics.StoryGap(id, "Story " + id)).Reverse().ToList();
+        var tests = new DevelopmentMetrics.TestMetrics(gaps.Count, gaps.Count, 0, 0, 0, 0, 0, gaps.Count, gaps.Count, gaps);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0) with { Tests = tests };
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("<li>#1 Story 1</li>", html);
+        Assert.Contains($"<li>#{DevelopmentMetrics.StoryGapDisplayLimit} Story", html);
+        Assert.DoesNotContain($"<li>#{DevelopmentMetrics.StoryGapDisplayLimit + 1} Story", html);
+        Assert.Contains("5 more not shown; the JSON output lists every story.", html);
+        Assert.Contains("No story has a value in the Acceptance Criteria field", html);
+        var json = System.Text.Json.JsonSerializer.Serialize(tests);
+        Assert.Contains($"\"Id\":{gaps.Count}", json);
+    }
+
+    [Theory]
+    [InlineData(true, true, "review-coverage")]
+    [InlineData(true, false, "design-candidate")]
+    [InlineData(false, true, "missing-criteria")]
+    [InlineData(false, false, "missing-both")]
+    public void StoryReadinessClassifiesAllFourGroups(bool criteria, bool tests, string category)
+    {
+        var story = new WorkItem(42, new()
+        {
+            ["System.Title"] = System.Text.Json.JsonSerializer.SerializeToElement("Export"),
+            ["System.State"] = System.Text.Json.JsonSerializer.SerializeToElement("Active"),
+            ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(
+                criteria ? "<ul><li>CSV contains headers</li><li>Only matching records</li></ul>" : "<p>&nbsp;</p>")
+        });
+        var result = DevelopmentMetrics.DescribeStory(story, tests ? [7, 7] : [], "https://dev.azure.com/org", "Project");
+        Assert.Equal(category, result.Category);
+        Assert.Equal(criteria, result.HasCriteria);
+        Assert.Equal(tests ? 1 : 0, result.LinkedTests.Count);
+        Assert.Equal(criteria && !tests ? 2 : 0, result.VerificationObjectives.Count);
+        Assert.Equal("https://dev.azure.com/org/_workitems/edit/42", result.Url);
+        if (tests) Assert.Equal("https://dev.azure.com/org/_workitems/edit/7", result.LinkedTests[0].Url);
+    }
+
+    [Theory]
+    [InlineData("https://dev.azure.com/org/", "https://dev.azure.com/org/_workitems/edit/42")]
+    [InlineData("https://tfs.example.invalid/tfs/Collection", "https://tfs.example.invalid/tfs/Collection/_workitems/edit/42")]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData("https://user:secret@example.invalid", null)]
+    [InlineData("https://example.invalid?token=secret", null)]
+    public void WorkItemLinksUseSafeCollectionUrls(string server, string? expected)
+    {
+        Assert.Equal(expected, DevelopmentMetrics.WorkItemWebUrl(server, 42));
+    }
+
+    [Fact]
+    public void StoryInventoryRendersSafeLinksCriteriaAndFilters()
+    {
+        var story = new WorkItem(42, new()
+        {
+            ["System.Title"] = System.Text.Json.JsonSerializer.SerializeToElement("<Unsafe>"),
+            ["System.State"] = System.Text.Json.JsonSerializer.SerializeToElement("Active"),
+            ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(
+                "<p>Return &lt;value&gt;</p><script>alert(1)</script>")
+        });
+        var candidate = DevelopmentMetrics.DescribeStory(story, [], "https://dev.azure.com/org", "Project");
+        var linked = DevelopmentMetrics.DescribeStory(story with { Id = 43 }, [99], "https://dev.azure.com/org", "Project");
+        var html = DevelopmentMetrics.StoryInventoryHtml([candidate, linked]);
+        Assert.Contains("1 / 1", html);
+        Assert.Contains("100%", html);
+        Assert.Contains("https://dev.azure.com/org/_workitems/edit/42", html);
+        Assert.Contains("https://dev.azure.com/org/_workitems/edit/99", html);
+        Assert.Contains("rel=\"noopener noreferrer\"", html);
+        Assert.Contains("&lt;Unsafe&gt;", html);
+        Assert.Contains("Return &lt;value&gt;", html);
+        Assert.DoesNotContain("alert(1)", html);
+        Assert.Contains("id=\"story-search\"", html);
+        Assert.Contains("id=\"story-state\"", html);
+        Assert.Contains("data-category=\"design-candidate\"", html);
+        Assert.Contains("Candidate verification objectives", html);
+        Assert.Contains("not generated or validated test cases", html);
+        var json = System.Text.Json.JsonSerializer.Serialize(candidate);
+        Assert.Contains("\"VerificationObjectives\"", json);
+        Assert.Contains("\"Category\":\"design-candidate\"", json);
+    }
 }

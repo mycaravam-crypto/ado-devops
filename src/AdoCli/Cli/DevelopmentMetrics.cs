@@ -7,13 +7,21 @@ using System.Text.Json;
 using AdoCli.Api;
 
 /// <summary>Area-scoped PR metrics, based only on explicitly linked work items.</summary>
-public static class DevelopmentMetrics
+public static partial class DevelopmentMetrics
 {
     /// <summary>One UTC calendar month; <see cref="Partial"/> marks the month that contains the report time.</summary>
     public sealed record Month(string Period, int Opened, int Closed, double? AverageDays, double? MedianDays = null,
         bool Partial = false);
     public sealed record TestMetrics(int UserStories, int UserStoriesWithoutTests, int LinkedUserStories,
-        int TestCases, int TestPlans, int UnassignedTestCases);
+        int TestCases, int TestPlans, int UnassignedTestCases,
+        int? StoriesWithAcceptanceCriteria = null, int? StoriesWithoutAcceptanceCriteria = null,
+        int? StoriesWithoutAcceptanceCriteriaAndTests = null,
+        IReadOnlyList<StoryGap>? StoriesMissingAcceptanceCriteriaAndTests = null,
+        IReadOnlyList<StoryReadiness>? StoryInventory = null);
+    /// <summary>A user story with neither acceptance criteria nor explicit test case links.</summary>
+    public sealed record StoryGap(int Id, string Title, string? Url = null);
+    /// <summary>Stories listed in the HTML gap list; JSON keeps all of them.</summary>
+    public const int StoryGapDisplayLimit = 50;
     public sealed record PrDetail(int PrId, string Title, string CreatedBy, string SourceBranch, string TargetBranch, int? Commits, string ApprovedBy = "", string ClosedBy = "")
     {
         [System.Text.Json.Serialization.JsonIgnore]
@@ -65,6 +73,30 @@ public static class DevelopmentMetrics
         (story.Relations ?? []).Where(TestPlanCoverage.IsTestLink)
             .Select(r => TestPlanCoverage.LinkedId(r.Url)).OfType<int>().ToHashSet();
 
+    /// <summary>Checks for visible acceptance criteria text or embedded images, not semantic quality.</summary>
+    public static bool HasAcceptanceCriteria(WorkItem story)
+    {
+        var html = story.Field("Microsoft.VSTS.Common.AcceptanceCriteria");
+        // Remove non-visible markup before decoding entities so escaped examples remain text.
+        var visible = HiddenMarkup.Replace(html, "");
+        if (ImageSources.Matches(visible).Any(image =>
+                !string.IsNullOrWhiteSpace(WebUtility.HtmlDecode(image.Groups["source"].Value))))
+            return true;
+        visible = WebUtility.HtmlDecode(Tags.Replace(visible, ""));
+        return visible.Any(c => !char.IsWhiteSpace(c) &&
+            char.GetUnicodeCategory(c) != UnicodeCategory.Format);
+    }
+
+    // Built once: the check runs for every user story in the area.
+    static readonly System.Text.RegularExpressions.Regex HiddenMarkup = new(
+        @"<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?</\1\s*>",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    static readonly System.Text.RegularExpressions.Regex ImageSources = new(
+        @"<img\b[^>]*\s+src\s*=\s*(?:""(?<source>[^""]*)""|'(?<source>[^']*)'|(?<source>[^\s>""']+))",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    static readonly System.Text.RegularExpressions.Regex Tags = new(@"<[^>]*>",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
     /// <summary>Area-scoped test inventory at report generation time; test plans count when they contain at least one test case from the area.</summary>
     public static async Task<TestMetrics> CollectTestMetricsAsync(AdoClient client, string project, string area, Action<string>? progress = null, Action<string, int, int>? stageProgress = null)
     {
@@ -81,20 +113,31 @@ public static class DevelopmentMetrics
         })).ToHashSet();
         var linkedCaseIds = new HashSet<int>();
         var uncovered = 0;
+        var missingCriteria = 0;
+        var missingBoth = new List<StoryGap>();
+        var storyInventory = new List<StoryReadiness>();
         var storiesChecked = 0;
         stageProgress?.Invoke("Story links", 0, storyIds.Count);
         foreach (var id in storyIds)
         {
             var story = await client.GetWorkItemWithRelationsAsync(id);
             var linked = LinkedTestCaseIds(story);
+            var readiness = DescribeStory(story, linked, client.Server, project);
+            storyInventory.Add(readiness);
             if (linked.Count == 0) uncovered++;
+            if (!readiness.HasCriteria)
+            {
+                missingCriteria++;
+                if (linked.Count == 0) missingBoth.Add(new(story.Id, story.Field("System.Title"), readiness.Url));
+            }
             linkedCaseIds.UnionWith(linked);
             stageProgress?.Invoke("Story links", ++storiesChecked, storyIds.Count);
         }
         var testIds = areaCaseIds.Union(linkedCaseIds).ToHashSet();
         progress?.Invoke($"Found {storyIds.Count} user stories, {areaCaseIds.Count} test cases inside area, " +
             $"{linkedCaseIds.Count} test cases linked from stories (including other areas), " +
-            $"{uncovered} stories without Tested By links.");
+            $"{uncovered} stories without Tested By links, {missingCriteria} without acceptance criteria " +
+            $"({missingBoth.Count} missing both).");
         var plans = await client.GetTestPlansAsync(project);
         var matchingPlans = 0;
         var assignedCases = new HashSet<int>();
@@ -118,7 +161,8 @@ public static class DevelopmentMetrics
         }
         progress?.Invoke($"Checked {plans.Count} plans; {matchingPlans} include test cases from the area.");
         return new(storyIds.Count, uncovered, storyIds.Count - uncovered,
-            testIds.Count, matchingPlans, testIds.Count - assignedCases.Count);
+            testIds.Count, matchingPlans, testIds.Count - assignedCases.Count,
+            storyIds.Count - missingCriteria, missingCriteria, missingBoth.Count, missingBoth, storyInventory.OrderBy(story => story.Id).ToArray());
     }
 
     /// <summary>Attach PR inventory and total commit count; unavailable counts are excluded from the average.</summary>
@@ -249,7 +293,7 @@ public static class DevelopmentMetrics
             main{max-width:1100px;margin:auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:clamp(20px,4vw,52px)}
             h1,h2{color:var(--ink);line-height:1.25}h1{font-size:32px;margin:0 0 8px}h2{font-size:21px;margin:28px 0 12px}
             .muted{color:var(--muted)}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0}
-            .kpi{border:1px solid var(--line);border-radius:10px;padding:16px}.kpi strong{display:block;font-size:26px;color:var(--ink)}.kpi span{color:var(--muted);font-size:13px}.kpi small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.coverage-track{height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:8px 0}.coverage-fill{height:100%;background:var(--accent2)}.insight{margin:12px 0 24px;color:var(--text);font-size:14px}
+            .kpi{border:1px solid var(--line);border-radius:10px;padding:16px}.kpi strong{display:block;font-size:26px;color:var(--ink)}.kpi span{color:var(--muted);font-size:13px}.kpi small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.coverage-track{height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:8px 0}.coverage-fill{height:100%;background:var(--accent2)}.insight{margin:12px 0 24px;color:var(--text);font-size:14px}.story-gaps{margin:-12px 0 24px;font-size:14px}.story-gaps summary{cursor:pointer;color:var(--accent)}.story-gaps ul{margin:8px 0;padding-left:20px}
             table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:10px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-size:12px}
             .bars{min-width:110px;display:flex;gap:5px;align-items:center}.bar{height:9px;min-width:0;border-radius:3px}.opened{background:var(--accent)}.closed{background:var(--accent2)}
             .scroll{overflow-x:auto}.legend{display:flex;gap:18px;font-size:13px;margin:8px 0}.swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:2px}
@@ -306,13 +350,43 @@ public static class DevelopmentMetrics
             sb.Append("<div class=\"kpis\">");
             Coverage("Story test traceability", tests.LinkedUserStories, tests.UserStories,
                 $"{tests.LinkedUserStories} stories with test cases · {tests.UserStoriesWithoutTests} without · {tests.UserStories} user stories");
+            if (tests.StoriesWithAcceptanceCriteria is { } withCriteria &&
+                tests.StoriesWithoutAcceptanceCriteria is { } withoutCriteria)
+                Coverage("Acceptance criteria present", withCriteria, tests.UserStories,
+                    $"{withCriteria} stories with acceptance criteria · {withoutCriteria} without · {tests.UserStories} user stories");
             Coverage("Test plan assignment", tests.TestCases - tests.UnassignedTestCases, tests.TestCases,
                 $"{tests.TestCases - tests.UnassignedTestCases} assigned · {tests.UnassignedTestCases} outside plans · {tests.TestCases} test cases · {tests.TestPlans} test plans");
             sb.Append("</div>");
             if (tests.UserStoriesWithoutTests > 0)
                 sb.Append("<p class=\"insight\">").Append(E(Percent(tests.UserStoriesWithoutTests, tests.UserStories)))
                     .Append(" of user stories lack explicit test case links. Review whether links or verification are missing; this is not execution or code coverage.</p>");
+            if (tests.StoriesWithoutAcceptanceCriteria is { } missing and > 0 && tests.UserStories > 0)
+            {
+                sb.Append("<p class=\"insight\">").Append(E(Percent(missing, tests.UserStories)))
+                    .Append(" of user stories lack acceptance criteria. ");
+                if (tests.StoriesWithoutAcceptanceCriteriaAndTests is { } both and > 0)
+                    sb.Append(both).Append(both == 1 ? " lacks" : " lack")
+                        .Append(" both acceptance criteria and explicit test case links. ");
+                if (missing == tests.UserStories)
+                    sb.Append("No story has a value in the Acceptance Criteria field (Microsoft.VSTS.Common.AcceptanceCriteria); " +
+                        "if your process records criteria elsewhere, this indicator does not apply. ");
+                sb.Append("This measures documentation presence, not the quality or testability of the criteria.</p>");
+                if (tests.StoriesMissingAcceptanceCriteriaAndTests is { Count: > 0 } gaps)
+                {
+                    sb.Append("<details class=\"story-gaps\"><summary>Stories missing both (").Append(gaps.Count)
+                        .Append(")</summary><ul>");
+                    foreach (var gap in gaps.OrderBy(g => g.Id).Take(StoryGapDisplayLimit))
+                        sb.Append("<li>").Append(StoryLink(gap.Url, $"#{gap.Id} {gap.Title}")).Append("</li>");
+                    sb.Append("</ul>");
+                    if (gaps.Count > StoryGapDisplayLimit)
+                        sb.Append("<p class=\"muted\">").Append(gaps.Count - StoryGapDisplayLimit)
+                            .Append(" more not shown; the JSON output lists every story.</p>");
+                    sb.Append("</details>");
+                }
+            }
         }
+        if (report.Tests?.StoryInventory is { } stories)
+            sb.Append(StoryInventoryHtml(stories));
         sb.Append("<h2>Monthly pull requests</h2><div class=\"legend\"><span><i class=\"swatch opened\"></i>Opened</span><span><i class=\"swatch closed\"></i>Closed</span></div>")
             .Append("<div class=\"scroll\"><table><thead><tr><th>Month (UTC)</th><th>Opened</th><th>Closed</th><th>Net change</th><th>Closed / opened</th><th>Average days to close</th><th>Median days</th><th>Volume</th></tr></thead><tbody>");
         foreach (var m in report.Timeline)

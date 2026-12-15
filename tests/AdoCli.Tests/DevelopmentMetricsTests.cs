@@ -609,4 +609,69 @@ public sealed class DevelopmentMetricsTests
         var json = System.Text.Json.JsonSerializer.Serialize(tests);
         Assert.Contains($"\"Id\":{gaps.Count}", json);
     }
+
+    [Theory]
+    [InlineData(true, true, "review-coverage")]
+    [InlineData(true, false, "design-candidate")]
+    [InlineData(false, true, "missing-criteria")]
+    [InlineData(false, false, "missing-both")]
+    public void StoryReadinessClassifiesAllFourGroups(bool criteria, bool tests, string category)
+    {
+        var story = new WorkItem(42, new()
+        {
+            ["System.Title"] = System.Text.Json.JsonSerializer.SerializeToElement("Export"),
+            ["System.State"] = System.Text.Json.JsonSerializer.SerializeToElement("Active"),
+            ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(
+                criteria ? "<ul><li>CSV contains headers</li><li>Only matching records</li></ul>" : "<p>&nbsp;</p>")
+        });
+        var result = DevelopmentMetrics.DescribeStory(story, tests ? [7, 7] : [], "https://dev.azure.com/org", "Project");
+        Assert.Equal(category, result.Category);
+        Assert.Equal(criteria, result.HasCriteria);
+        Assert.Equal(tests ? 1 : 0, result.LinkedTests.Count);
+        Assert.Equal(criteria && !tests ? 2 : 0, result.VerificationObjectives.Count);
+        Assert.Equal("https://dev.azure.com/org/_workitems/edit/42", result.Url);
+        if (tests) Assert.Equal("https://dev.azure.com/org/_workitems/edit/7", result.LinkedTests[0].Url);
+    }
+
+    [Theory]
+    [InlineData("https://dev.azure.com/org/", "https://dev.azure.com/org/_workitems/edit/42")]
+    [InlineData("https://tfs.example.invalid/tfs/Collection", "https://tfs.example.invalid/tfs/Collection/_workitems/edit/42")]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData("https://user:secret@example.invalid", null)]
+    [InlineData("https://example.invalid?token=secret", null)]
+    public void WorkItemLinksUseSafeCollectionUrls(string server, string? expected)
+    {
+        Assert.Equal(expected, DevelopmentMetrics.WorkItemWebUrl(server, 42));
+    }
+
+    [Fact]
+    public void StoryInventoryRendersSafeLinksCriteriaAndFilters()
+    {
+        var story = new WorkItem(42, new()
+        {
+            ["System.Title"] = System.Text.Json.JsonSerializer.SerializeToElement("<Unsafe>"),
+            ["System.State"] = System.Text.Json.JsonSerializer.SerializeToElement("Active"),
+            ["Microsoft.VSTS.Common.AcceptanceCriteria"] = System.Text.Json.JsonSerializer.SerializeToElement(
+                "<p>Return &lt;value&gt;</p><script>alert(1)</script>")
+        });
+        var candidate = DevelopmentMetrics.DescribeStory(story, [], "https://dev.azure.com/org", "Project");
+        var linked = DevelopmentMetrics.DescribeStory(story with { Id = 43 }, [99], "https://dev.azure.com/org", "Project");
+        var html = DevelopmentMetrics.StoryInventoryHtml([candidate, linked]);
+        Assert.Contains("1 / 1", html);
+        Assert.Contains("100%", html);
+        Assert.Contains("https://dev.azure.com/org/_workitems/edit/42", html);
+        Assert.Contains("https://dev.azure.com/org/_workitems/edit/99", html);
+        Assert.Contains("rel=\"noopener noreferrer\"", html);
+        Assert.Contains("&lt;Unsafe&gt;", html);
+        Assert.Contains("Return &lt;value&gt;", html);
+        Assert.DoesNotContain("alert(1)", html);
+        Assert.Contains("id=\"story-search\"", html);
+        Assert.Contains("id=\"story-state\"", html);
+        Assert.Contains("data-category=\"design-candidate\"", html);
+        Assert.Contains("Candidate verification objectives", html);
+        Assert.Contains("not generated or validated test cases", html);
+        var json = System.Text.Json.JsonSerializer.Serialize(candidate);
+        Assert.Contains("\"VerificationObjectives\"", json);
+        Assert.Contains("\"Category\":\"design-candidate\"", json);
+    }
 }

@@ -75,8 +75,10 @@ public static class DevelopmentMetrics
         var visible = System.Text.RegularExpressions.Regex.Replace(html,
             @"<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?</\1\s*>", "",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (System.Text.RegularExpressions.Regex.IsMatch(visible, @"<img\b[^>]*\bsrc\s*=\s*(?:""[^""]+""|'[^']+'|[^\s>]+)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        var images = System.Text.RegularExpressions.Regex.Matches(visible,
+            @"<img\b[^>]*\s+src\s*=\s*(?:""(?<source>[^""]*)""|'(?<source>[^']*)'|(?<source>[^\s>""']+))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (images.Any(image => !string.IsNullOrWhiteSpace(WebUtility.HtmlDecode(image.Groups["source"].Value))))
             return true;
         visible = WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(visible, @"<[^>]*>", ""));
         return visible.Any(c => !char.IsWhiteSpace(c) &&

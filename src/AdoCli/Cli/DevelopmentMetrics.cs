@@ -13,7 +13,9 @@ public static class DevelopmentMetrics
     public sealed record Month(string Period, int Opened, int Closed, double? AverageDays, double? MedianDays = null,
         bool Partial = false);
     public sealed record TestMetrics(int UserStories, int UserStoriesWithoutTests, int LinkedUserStories,
-        int TestCases, int TestPlans, int UnassignedTestCases);
+        int TestCases, int TestPlans, int UnassignedTestCases,
+        int? StoriesWithAcceptanceCriteria = null, int? StoriesWithoutAcceptanceCriteria = null,
+        int? StoriesWithoutAcceptanceCriteriaAndTests = null);
     public sealed record PrDetail(int PrId, string Title, string CreatedBy, string SourceBranch, string TargetBranch, int? Commits, string ApprovedBy = "", string ClosedBy = "")
     {
         [System.Text.Json.Serialization.JsonIgnore]
@@ -65,6 +67,22 @@ public static class DevelopmentMetrics
         (story.Relations ?? []).Where(TestPlanCoverage.IsTestLink)
             .Select(r => TestPlanCoverage.LinkedId(r.Url)).OfType<int>().ToHashSet();
 
+    /// <summary>Checks for visible acceptance criteria text or embedded images, not semantic quality.</summary>
+    public static bool HasAcceptanceCriteria(WorkItem story)
+    {
+        var html = story.Field("Microsoft.VSTS.Common.AcceptanceCriteria");
+        // Remove non-visible markup before decoding entities so escaped examples remain text.
+        var visible = System.Text.RegularExpressions.Regex.Replace(html,
+            @"<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?</\1\s*>", "",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (System.Text.RegularExpressions.Regex.IsMatch(visible, @"<img\b[^>]*\bsrc\s*=\s*(?:""[^""]+""|'[^']+'|[^\s>]+)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            return true;
+        visible = WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(visible, @"<[^>]*>", ""));
+        return visible.Any(c => !char.IsWhiteSpace(c) &&
+            char.GetUnicodeCategory(c) != UnicodeCategory.Format);
+    }
+
     /// <summary>Area-scoped test inventory at report generation time; test plans count when they contain at least one test case from the area.</summary>
     public static async Task<TestMetrics> CollectTestMetricsAsync(AdoClient client, string project, string area, Action<string>? progress = null, Action<string, int, int>? stageProgress = null)
     {
@@ -81,6 +99,8 @@ public static class DevelopmentMetrics
         })).ToHashSet();
         var linkedCaseIds = new HashSet<int>();
         var uncovered = 0;
+        var missingCriteria = 0;
+        var missingBoth = 0;
         var storiesChecked = 0;
         stageProgress?.Invoke("Story links", 0, storyIds.Count);
         foreach (var id in storyIds)
@@ -88,6 +108,11 @@ public static class DevelopmentMetrics
             var story = await client.GetWorkItemWithRelationsAsync(id);
             var linked = LinkedTestCaseIds(story);
             if (linked.Count == 0) uncovered++;
+            if (!HasAcceptanceCriteria(story))
+            {
+                missingCriteria++;
+                if (linked.Count == 0) missingBoth++;
+            }
             linkedCaseIds.UnionWith(linked);
             stageProgress?.Invoke("Story links", ++storiesChecked, storyIds.Count);
         }
@@ -118,7 +143,8 @@ public static class DevelopmentMetrics
         }
         progress?.Invoke($"Checked {plans.Count} plans; {matchingPlans} include test cases from the area.");
         return new(storyIds.Count, uncovered, storyIds.Count - uncovered,
-            testIds.Count, matchingPlans, testIds.Count - assignedCases.Count);
+            testIds.Count, matchingPlans, testIds.Count - assignedCases.Count,
+            storyIds.Count - missingCriteria, missingCriteria, missingBoth);
     }
 
     /// <summary>Attach PR inventory and total commit count; unavailable counts are excluded from the average.</summary>
@@ -306,12 +332,24 @@ public static class DevelopmentMetrics
             sb.Append("<div class=\"kpis\">");
             Coverage("Story test traceability", tests.LinkedUserStories, tests.UserStories,
                 $"{tests.LinkedUserStories} stories with test cases · {tests.UserStoriesWithoutTests} without · {tests.UserStories} user stories");
+            if (tests.StoriesWithAcceptanceCriteria is { } withCriteria &&
+                tests.StoriesWithoutAcceptanceCriteria is { } withoutCriteria)
+                Coverage("Acceptance criteria completeness", withCriteria, tests.UserStories,
+                    $"{withCriteria} stories with acceptance criteria · {withoutCriteria} without · {tests.UserStories} user stories");
             Coverage("Test plan assignment", tests.TestCases - tests.UnassignedTestCases, tests.TestCases,
                 $"{tests.TestCases - tests.UnassignedTestCases} assigned · {tests.UnassignedTestCases} outside plans · {tests.TestCases} test cases · {tests.TestPlans} test plans");
             sb.Append("</div>");
             if (tests.UserStoriesWithoutTests > 0)
                 sb.Append("<p class=\"insight\">").Append(E(Percent(tests.UserStoriesWithoutTests, tests.UserStories)))
                     .Append(" of user stories lack explicit test case links. Review whether links or verification are missing; this is not execution or code coverage.</p>");
+            if (tests.StoriesWithoutAcceptanceCriteria is { } missing && tests.UserStories > 0)
+            {
+                sb.Append("<p class=\"insight\">").Append(E(Percent(missing, tests.UserStories)))
+                    .Append(" of user stories lack acceptance criteria. ");
+                if (tests.StoriesWithoutAcceptanceCriteriaAndTests is { } both)
+                    sb.Append(both).Append(" lack both acceptance criteria and explicit test case links. ");
+                sb.Append("This measures documentation presence, not the quality or testability of the criteria.</p>");
+            }
         }
         sb.Append("<h2>Monthly pull requests</h2><div class=\"legend\"><span><i class=\"swatch opened\"></i>Opened</span><span><i class=\"swatch closed\"></i>Closed</span></div>")
             .Append("<div class=\"scroll\"><table><thead><tr><th>Month (UTC)</th><th>Opened</th><th>Closed</th><th>Net change</th><th>Closed / opened</th><th>Average days to close</th><th>Median days</th><th>Volume</th></tr></thead><tbody>");

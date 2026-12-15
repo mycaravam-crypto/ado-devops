@@ -281,8 +281,11 @@ public sealed class DevelopmentMetricsTests
             with { Tests = new DevelopmentMetrics.TestMetrics(10, 3, 7, 24, 4, 2) };
         var html = DevelopmentMetrics.Html(report);
         Assert.Contains("Tests &amp; coverage", html);
-        Assert.Contains("Stories without test cases", html);
-        Assert.Contains("Test cases outside plans", html);
+        Assert.Contains("Story test traceability", html);
+        Assert.Contains("70%", html);
+        Assert.Contains("3 without", html);
+        Assert.Contains("Test plan assignment", html);
+        Assert.Contains("2 outside plans", html);
         Assert.Contains("test links and plan assignments are not limited", html);
         Assert.True(html.IndexOf("Tests &amp; coverage", StringComparison.Ordinal) <
             html.IndexOf("Monthly pull requests", StringComparison.Ordinal));
@@ -380,5 +383,120 @@ public sealed class DevelopmentMetricsTests
         Assert.Contains("matchesMonth && row.textContent", html);
         Assert.Contains("new CustomEvent('metric-month-filter'", html);
         Assert.Contains("document.addEventListener('metric-month-filter'", html);
+    }
+
+    [Theory]
+    [InlineData(0, 0, null)]
+    [InlineData(0, 10, 0.0)]
+    [InlineData(12, 10, 120.0)]
+    [InlineData(3, 4, 75.0)]
+    public void RatiosHandleEmptyAndUnequalVolumes(int numerator, int denominator, double? expected)
+    {
+        Assert.Equal(expected, DevelopmentMetrics.Ratio(numerator, denominator));
+    }
+
+    [Fact]
+    public void SmarterDashboardShowsRatiosAndTraceabilityWithoutClaimingExecutionCoverage()
+    {
+        var now = new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1, now, [], 0) with
+        {
+            Opened = 485, Closed = 473, Merged = 453, Abandoned = 20,
+            AverageDays = 12.5, MedianDays = 3, OpenAtEnd = 23,
+            Tests = new DevelopmentMetrics.TestMetrics(555, 314, 241, 653, 1, 51)
+        };
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("closed / opened: 97.5%", html);
+        Assert.Contains("95.8% of closed PRs", html);
+        Assert.Contains("4.2% of closed PRs", html);
+        Assert.Contains("+12 since period start", html);
+        Assert.Contains("12 more PRs were opened than closed", html);
+        Assert.Contains("Average closure time is 4.2× the median", html);
+        Assert.Contains("43.4%", html);
+        Assert.Contains("92.2%", html);
+        Assert.Contains("56.6% of user stories", html);
+        Assert.Contains("not execution or code coverage", html);
+        Assert.Contains("Closed / opened", html);
+        Assert.DoesNotContain("Closure ratio", html);
+        Assert.Contains("Median days", html);
+    }
+
+    [Fact]
+    public void MonthlyMedianUsesValidClosuresAndEmptyMonthsHaveNoMedian()
+    {
+        var now = new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        var start = now.AddDays(-15);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 2, now,
+            [Pr(1, start, start.AddDays(1)), Pr(2, start, start.AddDays(5)),
+             Pr(3, start, start.AddDays(-1))], 0);
+        Assert.Null(report.Timeline[0].MedianDays);
+        Assert.Equal(3, report.Timeline[1].MedianDays);
+        var html = DevelopmentMetrics.Html(report with { Tests = new(0, 0, 0, 0, 0, 0) });
+        Assert.Contains("n/a", html);
+        Assert.DoesNotContain("NaN", html);
+        Assert.DoesNotContain("Infinity", html);
+    }
+
+    [Fact]
+    public void SkewNoteOnlyAppearsWhenAverageIsWellAboveMedian()
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0);
+        Assert.DoesNotContain("long-running PRs",
+            DevelopmentMetrics.Html(report with { AverageDays = 4, MedianDays = 3 }));
+        Assert.Contains("Average closure time is 2× the median",
+            DevelopmentMetrics.Html(report with { AverageDays = 6, MedianDays = 3 }));
+    }
+
+    [Theory]
+    [InlineData(1, 0, "1 more PR was opened than closed")]
+    [InlineData(0, 1, "1 more PR was closed than opened; the backlog shrank")]
+    [InlineData(3, 1, "2 more PRs were opened than closed")]
+    [InlineData(2, 2, "Opening and closure volumes were equal")]
+    public void NetChangeSummaryUsesCorrectNumber(int opened, int closed, string expected)
+    {
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 1,
+            new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero), [], 0) with { Opened = opened, Closed = closed };
+        Assert.Contains(expected, DevelopmentMetrics.Html(report));
+    }
+
+    [Fact]
+    public void MonthContainingReportTimeIsMarkedPartial()
+    {
+        var now = new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 2, now, [], 0);
+        Assert.False(report.Timeline[0].Partial);
+        Assert.True(report.Timeline[1].Partial);
+        var html = DevelopmentMetrics.Html(report);
+        Assert.Contains("<td>2026-10 (partial)</td>", html);
+        Assert.Contains("<td>2026-09</td>", html);
+        Assert.Contains("Totals include 2026-10, which is still in progress.", html);
+    }
+
+    [Fact]
+    public void DaysOpenCoversClosedOpenAndInvalidPrs()
+    {
+        var created = new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero);
+        var asOf = created.AddDays(10);
+        var closed = DevelopmentMetrics.Detail(Pr(1, created, created.AddHours(36)), 1, asOf);
+        var open = DevelopmentMetrics.Detail(Pr(2, created, null), 1, asOf);
+        var invalid = DevelopmentMetrics.Detail(Pr(3, created, created.AddDays(-1)), 1, asOf);
+        var noClock = DevelopmentMetrics.Detail(Pr(4, created, null), 1);
+        Assert.Equal(1.5, closed.DaysOpen);
+        Assert.False(closed.StillOpen);
+        Assert.Equal(10, open.DaysOpen);
+        Assert.True(open.StillOpen);
+        Assert.Null(invalid.DaysOpen);
+        Assert.Null(noClock.DaysOpen);
+        Assert.False(noClock.StillOpen);
+
+        var report = DevelopmentMetrics.WithPullRequests(
+            DevelopmentMetrics.Aggregate("Project", "Area", 1, asOf, [], 0), [closed, open, invalid]);
+        var html = DevelopmentMetrics.PrInventoryHtml(report);
+        Assert.Contains("<th>Days open</th>", html);
+        Assert.Contains("<td data-sort=\"1.5\">1.5</td>", html);
+        Assert.Contains("<td data-sort=\"10\">10 (still open)</td>", html);
+        Assert.Contains("<td data-sort=\"\">—</td>", html);
+        Assert.Contains("'sort' in leftCell.dataset", html);
     }
 }

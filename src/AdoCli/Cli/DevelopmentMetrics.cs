@@ -9,7 +9,9 @@ using AdoCli.Api;
 /// <summary>Area-scoped PR metrics, based only on explicitly linked work items.</summary>
 public static class DevelopmentMetrics
 {
-    public sealed record Month(string Period, int Opened, int Closed, double? AverageDays);
+    /// <summary>One UTC calendar month; <see cref="Partial"/> marks the month that contains the report time.</summary>
+    public sealed record Month(string Period, int Opened, int Closed, double? AverageDays, double? MedianDays = null,
+        bool Partial = false);
     public sealed record TestMetrics(int UserStories, int UserStoriesWithoutTests, int LinkedUserStories,
         int TestCases, int TestPlans, int UnassignedTestCases);
     public sealed record PrDetail(int PrId, string Title, string CreatedBy, string SourceBranch, string TargetBranch, int? Commits, string ApprovedBy = "", string ClosedBy = "")
@@ -20,6 +22,10 @@ public static class DevelopmentMetrics
         public string ClosedMonth { get; init; } = "";
         [System.Text.Json.Serialization.JsonIgnore]
         public bool HasValidDuration { get; init; }
+        /// <summary>Closure minus creation, or time open so far at report generation for PRs still open.</summary>
+        public double? DaysOpen { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool StillOpen { get; init; }
     }
     public sealed record Report(string Format, string Project, string Area, DateTimeOffset GeneratedAt,
         int Months, int MatchedPullRequests, int UnlinkedPullRequests, int Opened, int Closed,
@@ -43,7 +49,7 @@ public static class DevelopmentMetrics
             var opened = prs.Count(p => p.CreationDate is { } date && date >= month && date < next);
             var closed = prs.Where(p => p.ClosedDate is { } date && date >= month && date < next).ToList();
             rows.Add(new Month(month.ToString("yyyy-MM", CultureInfo.InvariantCulture), opened, closed.Count,
-                AverageDays(closed)));
+                AverageDays(closed), MedianDays(closed), utc >= month && utc < next));
         }
         var observedClosed = prs.Where(p => p.ClosedDate is { } date && date >= start && date < end).ToList();
         return new("ado.development-metrics/v1", project, area, generatedAt, months, prs.Count, unlinked,
@@ -130,7 +136,8 @@ public static class DevelopmentMetrics
         };
     }
 
-    public static PrDetail Detail(PullRequest pr, int? commits) =>
+    /// <summary>Per-PR inventory row; <paramref name="asOf"/> (report time) gives the age of PRs that are still open.</summary>
+    public static PrDetail Detail(PullRequest pr, int? commits, DateTimeOffset? asOf = null) =>
         new(pr.PullRequestId, pr.Title, pr.CreatedBy.DisplayName, pr.SourceRefName, pr.TargetRefName, commits,
             string.Join(", ", (pr.Reviewers ?? []).Where(r => r.Vote is 10 or 5)
                 .Select(r => r.DisplayName).Distinct(StringComparer.OrdinalIgnoreCase)),
@@ -138,8 +145,15 @@ public static class DevelopmentMetrics
         {
             OpenedMonth = pr.CreationDate?.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "",
             ClosedMonth = pr.ClosedDate?.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "",
-            HasValidDuration = pr.CreationDate is { } created && pr.ClosedDate is { } closed && closed >= created
+            HasValidDuration = pr.CreationDate is { } created && pr.ClosedDate is { } closed && closed >= created,
+            DaysOpen = DaysOpen(pr, asOf),
+            StillOpen = pr.ClosedDate is null && DaysOpen(pr, asOf).HasValue
         };
+
+    static double? DaysOpen(PullRequest pr, DateTimeOffset? asOf) =>
+        pr.CreationDate is not { } created ? null
+        : pr.ClosedDate is { } closed ? (closed >= created ? Math.Round((closed - created).TotalDays, 1) : null)
+        : asOf is { } now && now >= created ? Math.Round((now - created).TotalDays, 1) : null;
 
     public static double? AverageDays(IEnumerable<PullRequest> prs)
     {
@@ -209,6 +223,15 @@ public static class DevelopmentMetrics
         "Azure DevOps PRs have no Area Path of their own. Link PRs to work items in this area " +
         "or use --scope repository --repo <name> for repository-wide metrics (not Area Path metrics).";
 
+    public static double? Ratio(int numerator, int denominator) =>
+        denominator <= 0 ? null : 100.0 * numerator / denominator;
+
+    private static string Percent(int numerator, int denominator) =>
+        Ratio(numerator, denominator) is { } ratio ? ratio.ToString("0.#", CultureInfo.InvariantCulture) + "%" : "n/a";
+
+    /// <summary>Average closure time at or above this multiple of the median is called out as skewed by long-running PRs.</summary>
+    public const double SkewThreshold = 2.0;
+
     public static string Html(Report report)
     {
         static string E(string? value) => WebUtility.HtmlEncode(value ?? "");
@@ -226,7 +249,7 @@ public static class DevelopmentMetrics
             main{max-width:1100px;margin:auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:clamp(20px,4vw,52px)}
             h1,h2{color:var(--ink);line-height:1.25}h1{font-size:32px;margin:0 0 8px}h2{font-size:21px;margin:28px 0 12px}
             .muted{color:var(--muted)}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0}
-            .kpi{border:1px solid var(--line);border-radius:10px;padding:16px}.kpi strong{display:block;font-size:26px;color:var(--ink)}.kpi span{color:var(--muted);font-size:13px}
+            .kpi{border:1px solid var(--line);border-radius:10px;padding:16px}.kpi strong{display:block;font-size:26px;color:var(--ink)}.kpi span{color:var(--muted);font-size:13px}.kpi small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.coverage-track{height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:8px 0}.coverage-fill{height:100%;background:var(--accent2)}.insight{margin:12px 0 24px;color:var(--text);font-size:14px}
             table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:10px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-size:12px}
             .bars{min-width:110px;display:flex;gap:5px;align-items:center}.bar{height:9px;min-width:0;border-radius:3px}.opened{background:var(--accent)}.closed{background:var(--accent2)}
             .scroll{overflow-x:auto}.legend{display:flex;gap:18px;font-size:13px;margin:8px 0}.swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:2px}
@@ -237,43 +260,67 @@ public static class DevelopmentMetrics
             .Append(E(report.Project)).Append(" · Area: ").Append(E(report.Area))
             .Append("</p><p class=\"muted\">Generated (UTC): ")
             .Append(report.GeneratedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
-            .Append(" · Last ").Append(report.Months).Append(" calendar months</p>");
+            .Append(" · Last ").Append(report.Months).Append(" calendar months (current month may be incomplete)</p>");
         sb.Append(TopLineChart(report));
         sb.Append("<div class=\"kpis\">");
-        foreach (var (name, value) in new[] {
-            ("PRs opened", report.Opened.ToString(CultureInfo.InvariantCulture)),
-            ("PRs closed", report.Closed.ToString(CultureInfo.InvariantCulture)),
-            ("Average duration (days)", V(report.AverageDays)),
-            ("Median duration (days)", V(report.MedianDays)),
-            ("Merged PRs", report.Merged.ToString(CultureInfo.InvariantCulture)),
-            ("Abandoned PRs", report.Abandoned.ToString(CultureInfo.InvariantCulture)),
-            ("Open at period end", report.OpenAtEnd.ToString(CultureInfo.InvariantCulture)),
-            ("PRs in selected area", report.MatchedPullRequests.ToString(CultureInfo.InvariantCulture)),
-            ("Commits", report.Commits.ToString(CultureInfo.InvariantCulture)),
-            ("Avg commits/PR", V(report.AverageCommitsPerPr))
+        foreach (var (name, value, context) in new[] {
+            ("PRs opened", report.Opened.ToString(CultureInfo.InvariantCulture), ""),
+            ("PRs closed", report.Closed.ToString(CultureInfo.InvariantCulture), "closed / opened: " + Percent(report.Closed, report.Opened)),
+            ("Average duration (days)", V(report.AverageDays), report.MedianDays is > 0 && report.AverageDays.HasValue ? V(report.AverageDays / report.MedianDays) + "× median" : ""),
+            ("Median duration (days)", V(report.MedianDays), ""),
+            ("Merged PRs", report.Merged.ToString(CultureInfo.InvariantCulture), Percent(report.Merged, report.Closed) + " of closed PRs"),
+            ("Abandoned PRs", report.Abandoned.ToString(CultureInfo.InvariantCulture), Percent(report.Abandoned, report.Closed) + " of closed PRs"),
+            ("Open at period end", report.OpenAtEnd.ToString(CultureInfo.InvariantCulture), (report.Opened - report.Closed).ToString("+0;-0;0", CultureInfo.InvariantCulture) + " since period start"),
+            ("PRs in selected area", report.MatchedPullRequests.ToString(CultureInfo.InvariantCulture), ""),
+            ("Commits", report.Commits.ToString(CultureInfo.InvariantCulture), ""),
+            ("Avg commits/PR", V(report.AverageCommitsPerPr), "")
         })
-            sb.Append("<div class=\"kpi\"><strong>").Append(E(value)).Append("</strong><span>").Append(E(name)).Append("</span></div>");
-        sb.Append("</div>");
+            sb.Append("<div class=\"kpi\"><strong>").Append(E(value)).Append("</strong><span>").Append(E(name))
+                .Append("</span><small>").Append(E(context)).Append("</small></div>");
+        sb.Append("</div><p class=\"insight\">");
+        var net = report.Opened - report.Closed;
+        static string More(int count) => count == 1 ? "1 more PR was" : $"{count} more PRs were";
+        sb.Append(net > 0 ? $"{More(net)} opened than closed; the backlog grew on a net basis. " :
+            net < 0 ? $"{More(-net)} closed than opened; the backlog shrank on a net basis. " :
+            "Opening and closure volumes were equal. ");
+        if (report.Timeline.Count > 0 && report.Timeline[^1] is { Partial: true } current)
+            sb.Append("Totals include ").Append(E(current.Period)).Append(", which is still in progress. ");
+        if (report.MedianDays is > 0 && report.AverageDays is { } mean && mean >= SkewThreshold * report.MedianDays.Value)
+            sb.Append("Average closure time is ").Append(V(mean / report.MedianDays.Value))
+                .Append("× the median, so a few long-running PRs are pulling it up; sort the pull request table by Days open to find them.");
+        sb.Append("</p>");
         if (report.Tests is { } tests)
         {
-            sb.Append("<h2>Tests &amp; coverage</h2><p class=\"muted\">Area Path snapshot at report generation time; test links and plan assignments are not limited to the PR date range.</p><div class=\"kpis\">");
-            foreach (var (name, value) in new[] {
-                ("User stories", tests.UserStories),
-                ("Stories without test cases", tests.UserStoriesWithoutTests),
-                ("Stories with test cases", tests.LinkedUserStories),
-                ("Test cases", tests.TestCases),
-                ("Test plans", tests.TestPlans),
-                ("Test cases outside plans", tests.UnassignedTestCases)
-            })
-                sb.Append("<div class=\"kpi\"><strong>").Append(value).Append("</strong><span>").Append(E(name)).Append("</span></div>");
+            sb.Append("<h2>Tests &amp; coverage</h2><p class=\"muted\">Area Path snapshot at report generation time; test links and plan assignments are not limited to the PR date range.</p>");
+            void Coverage(string label, int covered, int total, string detail)
+            {
+                var ratio = Ratio(covered, total);
+                sb.Append("<div class=\"kpi\"><span>").Append(E(label)).Append("</span><strong>")
+                    .Append(E(Percent(covered, total))).Append("</strong>");
+                if (ratio.HasValue)
+                    sb.Append("<div class=\"coverage-track\" aria-hidden=\"true\"><div class=\"coverage-fill\" style=\"width:")
+                        .Append(Math.Clamp(ratio.Value, 0, 100).ToString("0.##", CultureInfo.InvariantCulture))
+                        .Append("%\"></div></div>");
+                sb.Append("<small>").Append(E(detail)).Append("</small></div>");
+            }
+            sb.Append("<div class=\"kpis\">");
+            Coverage("Story test traceability", tests.LinkedUserStories, tests.UserStories,
+                $"{tests.LinkedUserStories} stories with test cases · {tests.UserStoriesWithoutTests} without · {tests.UserStories} user stories");
+            Coverage("Test plan assignment", tests.TestCases - tests.UnassignedTestCases, tests.TestCases,
+                $"{tests.TestCases - tests.UnassignedTestCases} assigned · {tests.UnassignedTestCases} outside plans · {tests.TestCases} test cases · {tests.TestPlans} test plans");
             sb.Append("</div>");
+            if (tests.UserStoriesWithoutTests > 0)
+                sb.Append("<p class=\"insight\">").Append(E(Percent(tests.UserStoriesWithoutTests, tests.UserStories)))
+                    .Append(" of user stories lack explicit test case links. Review whether links or verification are missing; this is not execution or code coverage.</p>");
         }
         sb.Append("<h2>Monthly pull requests</h2><div class=\"legend\"><span><i class=\"swatch opened\"></i>Opened</span><span><i class=\"swatch closed\"></i>Closed</span></div>")
-            .Append("<div class=\"scroll\"><table><thead><tr><th>Month (UTC)</th><th>Opened</th><th>Closed</th><th>Average days to close</th><th>Volume</th></tr></thead><tbody>");
+            .Append("<div class=\"scroll\"><table><thead><tr><th>Month (UTC)</th><th>Opened</th><th>Closed</th><th>Net change</th><th>Closed / opened</th><th>Average days to close</th><th>Median days</th><th>Volume</th></tr></thead><tbody>");
         foreach (var m in report.Timeline)
         {
-            sb.Append("<tr><td>").Append(E(m.Period)).Append("</td><td>").Append(m.Opened)
-                .Append("</td><td>").Append(m.Closed).Append("</td><td>").Append(V(m.AverageDays))
+            sb.Append("<tr><td>").Append(E(m.Period)).Append(m.Partial ? " (partial)" : "").Append("</td><td>").Append(m.Opened)
+                .Append("</td><td>").Append(m.Closed).Append("</td><td>").Append((m.Opened - m.Closed).ToString("+0;-0;0", CultureInfo.InvariantCulture))
+                .Append("</td><td>").Append(E(Percent(m.Closed, m.Opened))).Append("</td><td>").Append(V(m.AverageDays))
+                .Append("</td><td>").Append(V(m.MedianDays))
                 .Append("</td><td><div class=\"bars\" aria-label=\"Opened ").Append(m.Opened)
                 .Append(", closed ").Append(m.Closed).Append("\"><div class=\"bar opened\" style=\"width:")
                 .Append(m.Opened * 100 / max).Append("%\"></div><div class=\"bar closed\" style=\"width:")
@@ -283,6 +330,9 @@ public static class DevelopmentMetrics
             .Append("A PR belongs to the selected Area Path only if it is linked to at least one work item in that area or a child area. ")
             .Append("Unlinked PRs among the date-range candidates: ").Append(report.UnlinkedPullRequests).Append(". ")
             .Append("Opened and closed are separate monthly event counts, not a cohort conversion rate. ")
+            .Append("Closed / opened compares those two counts; above 100% means more PRs were closed than opened. ")
+            .Append("The month containing the report time is still in progress and is marked partial. ")
+            .Append("Days open is closure minus creation, or the time open so far for PRs still open. ")
             .Append("Closed includes completed and abandoned PRs; average duration uses closure minus creation time and excludes records without valid dates. ")
             .Append("Missing or unlinked work items can cause undercounting. Times are UTC.</p>");
         sb.Append(PrInventoryHtml(report));
@@ -311,7 +361,7 @@ public static class DevelopmentMetrics
                 </div>
                 """)
             .Append("<div class=\"scroll\"><table id=\"pr-table\"><thead><tr><th>PR ID</th><th>Title</th><th>Created by</th>")
-            .Append("<th>Source branch</th><th>Target branch</th><th>Approved by</th><th>Closed by</th></tr></thead><tbody>");
+            .Append("<th>Source branch</th><th>Target branch</th><th>Days open</th><th>Approved by</th><th>Closed by</th></tr></thead><tbody>");
         foreach (var pr in report.PullRequests ?? [])
             sb.Append("<tr data-opened-month=\"").Append(E(pr.OpenedMonth))
                 .Append("\" data-closed-month=\"").Append(E(pr.ClosedMonth))
@@ -319,6 +369,9 @@ public static class DevelopmentMetrics
                 .Append("\"><td>").Append(pr.PrId).Append("</td><td>").Append(E(pr.Title))
                 .Append("</td><td>").Append(E(pr.CreatedBy)).Append("</td><td>")
                 .Append(E(pr.SourceBranch)).Append("</td><td>").Append(E(pr.TargetBranch))
+                .Append("</td><td data-sort=\"")
+                .Append(pr.DaysOpen?.ToString("0.#", CultureInfo.InvariantCulture) ?? "").Append("\">")
+                .Append(pr.DaysOpen is { } days ? days.ToString("0.#", CultureInfo.InvariantCulture) + (pr.StillOpen ? " (still open)" : "") : "—")
                 .Append("</td><td>").Append(E(string.IsNullOrEmpty(pr.ApprovedBy) ? "—" : pr.ApprovedBy))
                 .Append("</td><td>").Append(E(string.IsNullOrEmpty(pr.ClosedBy) ? "—" : pr.ClosedBy))
                 .Append("</td></tr>");
@@ -368,8 +421,17 @@ public static class DevelopmentMetrics
                 });
                 if (sortColumn >= 0) {
                   filtered.sort((a, b) => {
-                    const left = a.cells[sortColumn].textContent.trim();
-                    const right = b.cells[sortColumn].textContent.trim();
+                    const leftCell = a.cells[sortColumn], rightCell = b.cells[sortColumn];
+                    if ('sort' in leftCell.dataset) {
+                      // Numeric column; rows without a value stay last in either direction.
+                      const leftNumber = leftCell.dataset.sort === '' ? null : Number(leftCell.dataset.sort);
+                      const rightNumber = rightCell.dataset.sort === '' ? null : Number(rightCell.dataset.sort);
+                      if (leftNumber === null || rightNumber === null)
+                        return (leftNumber === null) - (rightNumber === null);
+                      return descending ? rightNumber - leftNumber : leftNumber - rightNumber;
+                    }
+                    const left = leftCell.textContent.trim();
+                    const right = rightCell.textContent.trim();
                     const result = sortColumn === 0
                       ? Number(left) - Number(right)
                       : left.localeCompare(right, undefined, {numeric: true, sensitivity: 'base'});
@@ -717,7 +779,7 @@ public static class DevelopmentMetrics
             int? commitCount;
             try { commitCount = (await ctx.Client.GetPullRequestCommitsAsync(pr)).Count; }
             catch (AdoException) { commitCount = null; commitErrors++; }
-            inventory.Add(Detail(pr, commitCount));
+            inventory.Add(Detail(pr, commitCount, report.GeneratedAt));
             stageProgress("Commit counts", i + 1, matched.Count);
         }
         if (commitErrors > 0)

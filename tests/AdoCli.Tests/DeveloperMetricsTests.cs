@@ -300,15 +300,18 @@ public sealed class DeveloperMetricsCommandTests
         string D(int hoursAgo) => now.AddHours(-hoursAgo).ToString("O");
         const string Alice = """{"displayName":"Alice","id":"aaaaaaaa-0000-0000-0000-000000000001","uniqueName":"alice@example.test"}""";
         const string Bob = """{"displayName":"Bob","id":"bbbbbbbb-0000-0000-0000-000000000002","uniqueName":"bob@example.test"}""";
+        const string Carol = """{"displayName":"Carol","id":"cccccccc-0000-0000-0000-000000000003","uniqueName":"carol@example.test"}""";
         var revisions = $$$"""
-            {"count":3,"value":[
+            {"count":4,"value":[
              {"id":5,"rev":1,"fields":{"System.WorkItemType":"Bug","System.State":"Active","System.Title":"Crash",
                "System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}","System.ChangedBy":{{{Alice}}},"System.ChangedDate":"{{{D(30)}}}"}},
              {"id":5,"rev":2,"fields":{"System.WorkItemType":"Bug","System.State":"Resolved","System.Title":"Crash",
                "System.History":"private triage note","System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}",
                "System.ChangedBy":{{{Bob}}},"System.ChangedDate":"{{{D(20)}}}"}},
              {"id":5,"rev":3,"fields":{"System.WorkItemType":"Bug","System.State":"Closed","System.Title":"Crash",
-               "System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}","System.ChangedBy":{{{Bob}}},"System.ChangedDate":"{{{D(10)}}}"}}]}
+               "System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}","System.ChangedBy":{{{Bob}}},"System.ChangedDate":"{{{D(10)}}}"}},
+             {"id":5,"rev":4,"fields":{"System.WorkItemType":"Bug","System.State":"Closed","System.Title":"Crash","Custom.Score":"7",
+               "System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}","System.ChangedBy":{{{Carol}}},"System.ChangedDate":"{{{D(5)}}}"}}]}
             """;
         var handler = new RoutingHandler(url =>
             url.Contains("/git/pullrequests") ? StubHandler.Json("""{"value":[]}""") :
@@ -340,6 +343,10 @@ public sealed class DeveloperMetricsCommandTests
         Assert.Equal(1, Sum("Bob", "workItemsClosed"));
         Assert.Equal(0, Sum("Bob", "workItemsReopened"));
         Assert.Equal(2, Sum("Bob", "workItemRevisions"));
+        // A revision that changes no substantive field (value comparison, not reference) is not an update.
+        Assert.Equal(1, Sum("Carol", "workItemRevisions"));
+        Assert.Equal(0, Sum("Carol", "workItemsUpdated"));
+        Assert.Equal(0, Sum("Carol", "workItemsInteracted"));
     }
 
     [Fact]

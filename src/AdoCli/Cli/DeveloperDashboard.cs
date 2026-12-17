@@ -51,7 +51,7 @@ public static partial class DeveloperMetrics
         var years = Years(report.Timeline);
         foreach (var year in years.Reverse())
             sb.Append("<option value=\"").Append(E(year.Year)).Append("\">").Append(E(year.Year))
-                .Append(year.Partial ? " (partial: " + year.ObservedMonths + "/12 months observed)" : " (full year)")
+                .Append(" (").Append(E(year.Describe())).Append(')')
                 .Append("</option>");
         sb.Append("</optgroup><optgroup label=\"Calendar months\">");
         var defaultMonth = report.Timeline.LastOrDefault(m => !m.Partial)?.Month ?? report.Timeline.LastOrDefault()?.Month;
@@ -113,7 +113,7 @@ public static partial class DeveloperMetrics
                 .Append("</td><td>").Append(row.Commits).Append("</td><td>").Append(row.Comments).Append("</td><td>").Append(row.PeerComments)
                 .Append("</td><td>").Append(row.PeerPrs).Append("</td><td>").Append(V(row.MedianMergeDays)).Append("</td></tr>");
         // Default System.Text.Json escaping protects the raw-text script element against closing tags.
-        var payload = JsonSerializer.Serialize(new { people, timeline = report.Timeline, years, rows = report.Developers.Rows, yearRows = report.Developers.YearRows,
+        var payload = JsonSerializer.Serialize(new { people, timeline = report.Timeline, years = years.Select(y => new { y.Year, y.Partial, y.FirstMonth, y.LastMonth, Description = y.Describe() }), rows = report.Developers.Rows, yearRows = report.Developers.YearRows,
             commitMissing = report.Developers.CommitSourcesUnavailable, discussionMissing = report.Developers.DiscussionSourcesUnavailable },
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         sb.Append("</tbody></table></div></section></noscript></main><script type=\"application/json\" id=\"dev-data\">")
@@ -163,7 +163,7 @@ public static partial class DeveloperMetrics
             rows.sort((a,b)=>a.v==null||b.v==null?(a.v==null&&b.v==null?a.name.localeCompare(b.name):a.v==null?1:-1):
               (order.value==='asc'?a.v-b.v:b.v-a.v)||a.name.localeCompare(b.name));
             const vals=rows.map(r=>r.v).filter(v=>v!=null), total=vals.reduce((s,v)=>s+v,0), med=median(vals), max=Math.max(0,...vals)||1;
-            $('dev-context').textContent=(year?year.year+' · '+(year.partial?'partial year':'full calendar year')+' · '+year.firstMonth+' to '+year.lastMonth+' ('+year.observedMonths+'/12 months observed)':current?current.month+(current.partial?' · partial month':' · completed month'):'No reporting period')+' · '+title();
+            $('dev-context').textContent=(year?year.year+' · '+year.description+' · '+year.firstMonth+' to '+year.lastMonth:current?current.month+(current.partial?' · partial month':' · completed month'):'No reporting period')+' · '+title();
             const cards=$('dev-cards');cards.replaceChildren(card('Selected contributors',names.length),
               card(duration?'Contributors with duration':'Selected total',duration?vals.length:vals.length?fmt(total):'n/a'),
               card(duration?'Mean of developer medians':'Mean per contributor',vals.length?fmt(total/vals.length):'n/a'),

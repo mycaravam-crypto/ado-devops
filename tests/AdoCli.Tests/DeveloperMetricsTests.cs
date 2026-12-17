@@ -120,8 +120,21 @@ public sealed class DeveloperMetricsTests
         Assert.True(Assert.Single(years, y => y.Year == "2026").Partial);
         var html = DeveloperMetrics.DashboardHtml(dashboard);
         Assert.Contains("value=\"2025\">2025 (full year)", html);
-        Assert.Contains("value=\"2026\">2026 (partial: 10/12 months observed)", html);
+        Assert.Contains("value=\"2026\">2026 (partial: 9/12 complete months + current month)", html);
+        Assert.Contains("value=\"2024\">2024 (partial: 2/12 months)", html);
         Assert.Contains("yearRows", html);
+    }
+
+    [Fact]
+    public void YearEndingWithTheCurrentMonthIsNotDescribedAsTwelveObservedMonths()
+    {
+        var timeline = Enumerable.Range(1, 12).Select(m => new DeveloperMetrics.Period($"2026-{m:00}", m == 12)).ToArray();
+        var year = Assert.Single(DeveloperMetrics.Years(timeline));
+        Assert.True(year.Partial);
+        Assert.Equal(11, year.CompleteMonths);
+        Assert.Equal("partial: 11/12 complete months + current month", year.Describe());
+        var full = Assert.Single(DeveloperMetrics.Years(timeline.Select(p => p with { Partial = false }).ToArray()));
+        Assert.Equal("full year", full.Describe());
     }
 
     [Fact]

@@ -17,12 +17,23 @@ public static partial class DeveloperMetrics
     public sealed record Dashboard(string Format, string Project, string Area, DateTimeOffset GeneratedAt,
         int Months, int UnlinkedPullRequests, IReadOnlyList<Period> Timeline, Summary Developers);
     public sealed record Period(string Month, bool Partial);
-    public sealed record YearPeriod(string Year, int ObservedMonths, bool Partial, string FirstMonth, string LastMonth);
+    /// <summary>A calendar year of the report window; <paramref name="InProgress"/> marks a year that ends with the current, incomplete month.</summary>
+    public sealed record YearPeriod(string Year, int ObservedMonths, bool Partial, string FirstMonth, string LastMonth,
+        bool InProgress = false)
+    {
+        /// <summary>Months of the year that are in the window and finished.</summary>
+        public int CompleteMonths => ObservedMonths - (InProgress ? 1 : 0);
+
+        /// <summary>"full year", "partial: 10/12 months" or "partial: 11/12 complete months + current month".</summary>
+        public string Describe() => !Partial ? "full year"
+            : InProgress ? $"partial: {CompleteMonths}/12 complete months + current month"
+            : $"partial: {ObservedMonths}/12 months";
+    }
 
     public static IReadOnlyList<YearPeriod> Years(IReadOnlyList<Period> timeline) =>
         timeline.GroupBy(m => m.Month[..4]).OrderBy(g => g.Key)
             .Select(g => new YearPeriod(g.Key, g.Count(), g.Count() != 12 || g.Any(m => m.Partial),
-                g.Min(m => m.Month)!, g.Max(m => m.Month)!)).ToArray();
+                g.Min(m => m.Month)!, g.Max(m => m.Month)!, g.Any(m => m.Partial))).ToArray();
 
     public static Dashboard CreateDashboard(DevelopmentMetrics.Report report, IEnumerable<Input> source) =>
         new("ado.developer-metrics/v1", report.Project, report.Area, report.GeneratedAt, report.Months,

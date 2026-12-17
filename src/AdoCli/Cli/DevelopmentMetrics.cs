@@ -40,7 +40,11 @@ public static partial class DevelopmentMetrics
         double? AverageDays, IReadOnlyList<Month> Timeline,
         int Merged = 0, int Abandoned = 0, int OpenAtEnd = 0, double? MedianDays = null,
         int Commits = 0, double? AverageCommitsPerPr = null, int CommitCountUnavailable = 0,
-        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null);
+        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public AnnualAchievements? YearlyAchievements { get; init; }
+    }
 
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
         IEnumerable<PullRequest> matched, int unlinked)
@@ -305,6 +309,8 @@ public static partial class DevelopmentMetrics
             .Append("</p><p class=\"muted\">Generated (UTC): ")
             .Append(report.GeneratedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
             .Append(" · Last ").Append(report.Months).Append(" calendar months (current month may be incomplete)</p>");
+        if (report.YearlyAchievements is { } achievements)
+            sb.Append(YearlyAchievementsHtml(achievements));
         sb.Append(TopLineChart(report));
         sb.Append("<div class=\"kpis\">");
         foreach (var (name, value, context) in new[] {
@@ -898,6 +904,12 @@ public static partial class DevelopmentMetrics
         if (scope == "area")
         {
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");
+            Console.Error.WriteLine("Collecting yearly work item achievements...");
+            var achievements = await CollectYearlyAchievementsAsync(ctx.Client, project, selectedAreaForTests,
+                report.GeneratedAt, stageProgress);
+            if (!achievements.Complete)
+                Console.Error.WriteLine($"Warning: annual achievements may be incomplete (query complete: {achievements.QueryComplete}; unavailable items: {achievements.UnavailableItems}).");
+            report = report with { YearlyAchievements = achievements };
             Console.Error.WriteLine("Collecting area test coverage metrics...");
             report = report with { Tests = await CollectTestMetricsAsync(ctx.Client, project, selectedAreaForTests,
                 message => Console.Error.WriteLine(message), stageProgress) };

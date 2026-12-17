@@ -301,6 +301,9 @@ public static class Help
         Use --scope repository to include all PRs in a named repository without Area Path filtering.\n        Progress messages are written to stderr (safe for JSON/HTML on stdout).\n        Monthly counts and elapsed closure time use UTC dates.
 
         --developers generates a standalone contributor dashboard (HTML or JSON), skipping test coverage.
+        Work item history is included; optional comma-separated filters:
+          --workitem-types <types> --resolved-states <states> --closed-states <states>
+        Defaults: all types, Resolved, Closed/Done. Repository scope uses linked work items.
         Counts are not individual productivity or quality scores; restrict access to the report.
 
         Examples:

@@ -251,6 +251,10 @@ public sealed class AdoClient
     public Task<WorkItem> GetWorkItemRevisionAsync(int id, int rev) =>
         SendAsync<WorkItem>(HttpMethod.Get, Url(null, $"wit/workitems/{id}/revisions/{rev}"));
 
+    /// <summary>Read the complete work item revision history using Server-compatible REST paging.</summary>
+    public Task<List<WorkItem>> GetWorkItemRevisionsAsync(string project, int id) =>
+        PageAsync<WorkItem>(project, $"wit/workitems/{id}/revisions", "", null);
+
     const string JsonPatch = "application/json-patch+json";
 
     // "add" on a field sets it, whether or not it has a value yet.

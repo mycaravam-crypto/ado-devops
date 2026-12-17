@@ -15,8 +15,9 @@ public sealed record Repository(Guid Id, string Name, string? DefaultBranch, str
 
 public sealed record IdentityRef(string DisplayName)
 {
+    /// <summary>Opaque identity id; kept as text so an unexpected id format never breaks deserializing other commands.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? Id { get; init; }
+    public string? Id { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? UniqueName { get; init; }
 }

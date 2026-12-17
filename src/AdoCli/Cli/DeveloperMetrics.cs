@@ -17,7 +17,7 @@ public static class DeveloperMetrics
     {
         public int Opened, Merged, Abandoned, Commits, Comments, PeerComments;
         public HashSet<(Guid, int)> PeerPrs { get; } = [];
-        public List<double> Durations { get; } = [];
+        public List<PullRequest> MergedPrs { get; } = [];
     }
 
     public static Summary Aggregate(DevelopmentMetrics.Report report, IEnumerable<Input> source)
@@ -37,7 +37,7 @@ public static class DeveloperMetrics
         static string IdentityKey(IdentityRef? identity)
         {
             if (identity is null) return "";
-            if (identity.Id is { } id && id != Guid.Empty) return "ado:" + id;
+            if (Clean(identity.Id) is { Length: > 0 } id && id != Guid.Empty.ToString()) return "ado:" + id;
             if (Clean(identity.UniqueName) is { Length: > 0 } unique) return "identity:" + unique;
             return Clean(identity.DisplayName) is { Length: > 0 } name ? "unverified-name:" + name : "";
         }
@@ -68,6 +68,12 @@ public static class DeveloperMetrics
             }
             return key;
         }
+
+        // ADO display name per canonical identity, so Git commits joined by email show the ADO name.
+        var adoNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var identity in identities)
+            if (Canonical(identity) is { Length: > 0 } key && !string.IsNullOrWhiteSpace(identity.DisplayName))
+                adoNames.TryAdd(key, identity.DisplayName);
 
         void Register(string key, string? name, bool uncertain)
         {
@@ -104,8 +110,7 @@ public static class DeveloperMetrics
                     if (pr.Status.Equals("completed", StringComparison.OrdinalIgnoreCase))
                     {
                         closed.Merged++;
-                        if (pr.CreationDate is { } created && pr.ClosedDate is { } completed && completed >= created)
-                            closed.Durations.Add((completed - created).TotalDays);
+                        closed.MergedPrs.Add(pr);
                     }
                     else closed.Abandoned++;
                 }
@@ -131,7 +136,7 @@ public static class DeveloperMetrics
                     if (key.Length > 0)
                     {
                         uncertain = false;
-                        name = identities.First(i => Canonical(i) == key).DisplayName;
+                        name = adoNames.GetValueOrDefault(key, name);
                     }
                     else key = "git:" + email;
                 }
@@ -177,8 +182,7 @@ public static class DeveloperMetrics
         foreach (var month in report.Timeline)
         {
             var b = buckets.GetValueOrDefault((person.Key, month.Period)) ?? new Bucket();
-            var d = b.Durations.Order().ToArray();
-            double? median = d.Length == 0 ? null : Math.Round((d[(d.Length - 1) / 2] + d[d.Length / 2]) / 2, 1);
+            var median = DevelopmentMetrics.MedianDays(b.MergedPrs);
             rows.Add(new(person.Value, month.Period, month.Partial, b.Opened, b.Merged, b.Abandoned,
                 b.Commits, b.Comments, b.PeerComments, b.PeerPrs.Count, median));
         }
@@ -211,7 +215,7 @@ public static class DeveloperMetrics
                 .Append(month.Partial ? " (partial)" : "").Append("</option>");
         sb.Append("</select></label><label>Contributor <select id=\"dev-person\"><option value=\"\">All contributors</option>");
         foreach (var person in summary.Rows.Select(r => r.Developer).Distinct().Order(StringComparer.OrdinalIgnoreCase))
-            sb.Append("<option>").Append(E(person)).Append("</option>");
+            sb.Append("<option value=\"").Append(E(person)).Append("\">").Append(E(person)).Append("</option>");
         sb.Append("""
             </select></label><label>Compare / sort by <select id="dev-metric">
             <option value="2">PRs opened</option><option value="3">PRs merged</option>

@@ -798,6 +798,13 @@ public static partial class DevelopmentMetrics
         };
     }
 
+    /// <summary>Missing data is reported explicitly (null) rather than treated as zero.</summary>
+    static async Task<T?> TryFetchAsync<T>(Func<Task<T>> fetch) where T : class
+    {
+        try { return await fetch(); }
+        catch (AdoException) { return null; }
+    }
+
     public static async Task<int> RunAsync(Context ctx)
     {
         var area = ctx.Args.Get("--area");
@@ -848,42 +855,42 @@ public static partial class DevelopmentMetrics
         }
         Console.Error.WriteLine($"Matched {matched.Count} pull requests; unlinked candidates: {unlinked}. Calculating KPIs...");
         var report = Aggregate(project, displayedArea, months, DateTimeOffset.UtcNow, matched, unlinked);
-        Console.Error.WriteLine($"Fetching commit counts for {matched.Count} PRs...");
-        var inventory = new List<PrDetail>();
         var includeDevelopers = ctx.Args.Has("--developers");
+        var stage = includeDevelopers ? "Commits and discussions" : "Commit counts";
+        Console.Error.WriteLine(includeDevelopers
+            ? $"Fetching commits and discussion threads for {matched.Count} PRs..."
+            : $"Fetching commit counts for {matched.Count} PRs...");
+        var inventory = new List<PrDetail>();
         var developerInputs = new List<DeveloperMetrics.Input>();
-        var commitErrors = 0;
+        int commitErrors = 0, threadErrors = 0;
         var stageProgress = StageProgress(Console.Error, !Console.IsErrorRedirected);
-        stageProgress("Commit counts", 0, matched.Count);
+        stageProgress(stage, 0, matched.Count);
         for (var i = 0; i < matched.Count; i++)
         {
             var pr = matched[i];
-            List<Commit>? commits = null;
-            try { commits = await ctx.Client.GetPullRequestCommitsAsync(pr); }
-            catch (AdoException) { commitErrors++; }
+            // Fetch both sources of a PR together so --developers does not double the wall-clock time.
+            var commitsTask = TryFetchAsync(() => ctx.Client.GetPullRequestCommitsAsync(pr));
+            var threadsTask = includeDevelopers
+                ? TryFetchAsync(() => ctx.Client.GetPullRequestThreadsAsync(pr))
+                : Task.FromResult<List<PrThread>?>(null);
+            var commits = await commitsTask;
+            var threads = await threadsTask;
+            if (commits is null) commitErrors++;
             inventory.Add(Detail(pr, commits?.Count, report.GeneratedAt));
             if (includeDevelopers)
-                developerInputs.Add(new DeveloperMetrics.Input(pr, commits, null));
-            stageProgress("Commit counts", i + 1, matched.Count);
+            {
+                if (threads is null) threadErrors++;
+                developerInputs.Add(new DeveloperMetrics.Input(pr, commits, threads));
+            }
+            stageProgress(stage, i + 1, matched.Count);
         }
         if (commitErrors > 0)
             Console.Error.WriteLine($"Warning: commit counts unavailable for {commitErrors} PRs.");
+        if (threadErrors > 0)
+            Console.Error.WriteLine($"Warning: discussion threads unavailable for {threadErrors} PRs; comment counts are lower bounds.");
         report = WithPullRequests(report, inventory);
         if (includeDevelopers)
-        {
-            stageProgress("PR discussions", 0, developerInputs.Count);
-            for (var i = 0; i < developerInputs.Count; i++)
-            {
-                var input = developerInputs[i];
-                try
-                {
-                    developerInputs[i] = input with { Threads = await ctx.Client.GetPullRequestThreadsAsync(input.Pr) };
-                }
-                catch (AdoException) { /* Report missing data explicitly rather than treating it as zero. */ }
-                stageProgress("PR discussions", i + 1, developerInputs.Count);
-            }
             report = report with { Developers = DeveloperMetrics.Aggregate(report, developerInputs) };
-        }
         if (scope == "area")
         {
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");

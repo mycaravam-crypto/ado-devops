@@ -8,11 +8,30 @@ public static partial class DeveloperMetrics
 {
     public sealed record Input(PullRequest Pr, IReadOnlyList<Commit>? Commits, IReadOnlyList<PrThread>? Threads);
     public sealed record Row(string Developer, string Month, bool Partial, int Opened, int Merged,
-        int Abandoned, int Commits, int Comments, int PeerComments, int PeerPrs, double? MedianMergeDays);
+        int Abandoned, int Commits, int Comments, int PeerComments, int PeerPrs, double? MedianMergeDays)
+    {
+        public int? WorkItemsCreated { get; init; }
+        public int? WorkItemsUpdated { get; init; }
+        public int? WorkItemComments { get; init; }
+        public int? WorkItemsInteracted { get; init; }
+        public int? WorkItemsResolved { get; init; }
+        public int? WorkItemsClosed { get; init; }
+        public int? WorkItemsReopened { get; init; }
+        public int? WorkItemRevisions { get; init; }
+    }
     public sealed record Summary(IReadOnlyList<Row> Rows, int ScopedPrs, int CommitSourcesUnavailable,
         int DiscussionSourcesUnavailable, int UnattributedEvents, int UnverifiedIdentities)
     {
         public IReadOnlyList<Row> YearRows { get; init; } = [];
+        public int WorkItemSourcesUnavailable { get; init; }
+        public int ScopedWorkItems { get; init; }
+        public bool WorkItemsCollected { get; init; }
+        public string WorkItemScope { get; init; } = "not collected";
+        public string[] WorkItemTypes { get; init; } = [];
+        public string[] ResolvedStates { get; init; } = [];
+        public string[] ClosedStates { get; init; } = [];
+        public ContributionIndex.Specification IndexMethod { get; init; } = ContributionIndex.Method;
+        public IReadOnlyList<ContributionIndex.Result> DefaultIndices { get; init; } = [];
     }
     public sealed record Dashboard(string Format, string Project, string Area, DateTimeOffset GeneratedAt,
         int Months, int UnlinkedPullRequests, IReadOnlyList<Period> Timeline, Summary Developers);
@@ -35,19 +54,20 @@ public static partial class DeveloperMetrics
             .Select(g => new YearPeriod(g.Key, g.Count(), g.Count() != 12 || g.Any(m => m.Partial),
                 g.Min(m => m.Month)!, g.Max(m => m.Month)!, g.Any(m => m.Partial))).ToArray();
 
-    public static Dashboard CreateDashboard(DevelopmentMetrics.Report report, IEnumerable<Input> source) =>
+    public static Dashboard CreateDashboard(DevelopmentMetrics.Report report, IEnumerable<Input> source, WorkItemContributionMetrics.Collection? workItems = null) =>
         new("ado.developer-metrics/v1", report.Project, report.Area, report.GeneratedAt, report.Months,
             report.UnlinkedPullRequests, report.Timeline.Select(m => new Period(m.Period, m.Partial)).ToArray(),
-            Aggregate(report, source));
+            Aggregate(report, source, workItems));
 
     sealed class Bucket
     {
         public int Opened, Merged, Abandoned, Commits, Comments, PeerComments;
         public HashSet<(Guid, int)> PeerPrs { get; } = [];
         public List<PullRequest> MergedPrs { get; } = [];
+        public List<WorkItemContributionMetrics.Event> WorkItems { get; } = [];
     }
 
-    public static Summary Aggregate(DevelopmentMetrics.Report report, IEnumerable<Input> source)
+    public static Summary Aggregate(DevelopmentMetrics.Report report, IEnumerable<Input> source, WorkItemContributionMetrics.Collection? workItems = null)
     {
         var inputs = source.DistinctBy(x => (x.Pr.Repository.Id, x.Pr.PullRequestId)).ToArray();
         var months = report.Timeline.ToDictionary(m => m.Period);
@@ -74,7 +94,7 @@ public static partial class DeveloperMetrics
             .Concat(inputs.SelectMany(x => x.Threads ?? [])
                 .Where(t => !t.IsDeleted).SelectMany(t => t.Comments ?? [])
                 .Where(c => !c.IsDeleted && string.Equals(c.CommentType, "text", StringComparison.OrdinalIgnoreCase))
-                .Select(c => c.Author)).OfType<IdentityRef>().ToArray();
+                .Select(c => c.Author)).Concat((workItems?.Events ?? []).Select(e => e.Author)).OfType<IdentityRef>().ToArray();
         foreach (var identity in identities)
         {
             var key = IdentityKey(identity);
@@ -194,6 +214,12 @@ public static partial class DeveloperMetrics
             }
         }
 
+        foreach (var e in workItems?.Events ?? [])
+        {
+            var key = Canonical(e.Author);
+            Event(key, e.Author?.DisplayName, e.Date, key.StartsWith("unverified-", StringComparison.Ordinal))?.WorkItems.Add(e);
+        }
+
         // Display labels never expose ADO identifiers or Git email addresses; disambiguate equal names.
         var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -211,8 +237,8 @@ public static partial class DeveloperMetrics
         {
             var b = buckets.GetValueOrDefault((person.Key, month.Period)) ?? new Bucket();
             var median = DevelopmentMetrics.MedianDays(b.MergedPrs);
-            rows.Add(new(person.Value, month.Period, month.Partial, b.Opened, b.Merged, b.Abandoned,
-                b.Commits, b.Comments, b.PeerComments, b.PeerPrs.Count, median));
+            rows.Add(WithWorkItems(new(person.Value, month.Period, month.Partial, b.Opened, b.Merged, b.Abandoned,
+                b.Commits, b.Comments, b.PeerComments, b.PeerPrs.Count, median), b.WorkItems, workItems));
         }
         // Annual rows use original event buckets, not rounded monthly medians or
         // summed monthly distinct counts. No PR IDs or raw duration samples leave the aggregator.
@@ -223,13 +249,49 @@ public static partial class DeveloperMetrics
         {
             var observed = report.Timeline.Where(m => m.Period.StartsWith(year.Year, StringComparison.Ordinal))
                 .Select(m => buckets.GetValueOrDefault((person.Key, m.Period))).OfType<Bucket>().ToArray();
-            yearRows.Add(new(person.Value, year.Year, year.Partial,
+            yearRows.Add(WithWorkItems(new(person.Value, year.Year, year.Partial,
                 observed.Sum(b => b.Opened), observed.Sum(b => b.Merged), observed.Sum(b => b.Abandoned),
                 observed.Sum(b => b.Commits), observed.Sum(b => b.Comments), observed.Sum(b => b.PeerComments),
                 observed.SelectMany(b => b.PeerPrs).Distinct().Count(),
-                DevelopmentMetrics.MedianDays(observed.SelectMany(b => b.MergedPrs))));
+                DevelopmentMetrics.MedianDays(observed.SelectMany(b => b.MergedPrs))), observed.SelectMany(b => b.WorkItems), workItems));
         }
-        return new(rows, inputs.Length, inputs.Count(i => i.Commits is null),
-            inputs.Count(i => i.Threads is null), unattributed, unverified.Count) { YearRows = yearRows };
+        var discussionMissing = inputs.Count(i => i.Threads is null);
+        var summary = new Summary(rows, inputs.Length, inputs.Count(i => i.Commits is null),
+            discussionMissing, unattributed, unverified.Count)
+        {
+            YearRows = yearRows,
+            WorkItemsCollected = workItems is not null,
+            WorkItemSourcesUnavailable = workItems?.Unavailable ?? 0,
+            ScopedWorkItems = workItems?.ScopedItems ?? 0,
+            WorkItemScope = workItems?.Scope ?? "not collected",
+            WorkItemTypes = workItems?.Types ?? [],
+            ResolvedStates = workItems?.ResolvedStates ?? [],
+            ClosedStates = workItems?.ClosedStates ?? []
+        };
+        return summary with
+        {
+            DefaultIndices = rows.Concat(yearRows).GroupBy(row => row.Month)
+                .SelectMany(group => ContributionIndex.Calculate(group, summary)).ToArray()
+        };
+    }
+
+    static Row WithWorkItems(Row row, IEnumerable<WorkItemContributionMetrics.Event> events,
+        WorkItemContributionMetrics.Collection? collection)
+    {
+        if (collection is null || (collection.Unavailable > 0 && collection.ScopedItems == 0)) return row;
+        var observed = events.DistinctBy(e => (e.Id, e.Revision)).ToArray();
+        int CountItems(Func<WorkItemContributionMetrics.Event, bool> predicate) =>
+            observed.Where(predicate).Select(e => e.Id).Distinct().Count();
+        return row with
+        {
+            WorkItemsCreated = CountItems(e => e.Created),
+            WorkItemsUpdated = CountItems(e => e.Updated),
+            WorkItemComments = observed.Count(e => e.Comment),
+            WorkItemsInteracted = CountItems(e => e.Created || e.Updated || e.Comment),
+            WorkItemsResolved = observed.Count(e => e.Resolved),
+            WorkItemsClosed = observed.Count(e => e.Closed),
+            WorkItemsReopened = observed.Count(e => e.Reopened),
+            WorkItemRevisions = observed.Length
+        };
     }
 }

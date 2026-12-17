@@ -12,6 +12,9 @@ public static class WorkItemContributionMetrics
     public sealed record Collection(IReadOnlyList<Event> Events, int ScopedItems, int Unavailable, string Scope,
         string[] Types, string[] ResolvedStates, string[] ClosedStates);
 
+    /// <summary>Azure DevOps returns at most this many work items from one WIQL query.</summary>
+    public const int WiqlLimit = 20000;
+
     static readonly string[] SubstantiveFields = ["System.Title", "System.Description", "System.State",
         "System.AssignedTo", "System.AreaPath", "System.IterationPath", "System.Tags",
         "Microsoft.VSTS.Common.AcceptanceCriteria", "Microsoft.VSTS.Common.Priority",
@@ -36,12 +39,14 @@ public static class WorkItemContributionMetrics
         {
             try
             {
+                // Without $top the server rejects queries matching more than its limit instead of truncating;
+                // ask for at most the limit and report a full result as incomplete coverage.
                 ids.UnionWith(await client.QueryWorkItemIdsAsync(report.Project, new WorkItemFilter
                 {
                     Everyone = true, States = ["any"], Area = area, Types = typeFilter,
                     Wiql = $"[System.ChangedDate] >= {AdoClient.Literal(start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}"
-                }));
-                if (ids.Count >= 20000) missing++; // WIQL server limit: do not claim complete coverage.
+                }, WiqlLimit));
+                if (ids.Count >= WiqlLimit) missing++;
             }
             catch (AdoException) { missing++; }
         }

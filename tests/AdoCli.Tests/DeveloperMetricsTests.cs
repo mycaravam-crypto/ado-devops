@@ -286,11 +286,60 @@ public sealed class DeveloperMetricsCommandTests
         try { Console.SetOut(writer); Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx)); }
         finally { Console.SetOut(original); }
         Assert.NotEmpty(handler.Urls);
-        Assert.Contains(handler.Urls, url => url.Contains("/wit/wiql"));
+        Assert.Contains(handler.Urls, url => url.Contains("/wit/wiql?$top=20000"));
         Assert.DoesNotContain(handler.Urls, url => url.Contains("/test/"));
         Assert.Contains("Developer contribution by month", writer.ToString());
         Assert.DoesNotContain("Tests &amp; coverage", writer.ToString());
         Assert.DoesNotContain("Pull requests in scope", writer.ToString());
+    }
+
+    [Fact]
+    public async Task AreaDeveloperModeAttributesWorkItemRevisionsWithoutExportingContent()
+    {
+        var now = DateTimeOffset.UtcNow;
+        string D(int hoursAgo) => now.AddHours(-hoursAgo).ToString("O");
+        const string Alice = """{"displayName":"Alice","id":"aaaaaaaa-0000-0000-0000-000000000001","uniqueName":"alice@example.test"}""";
+        const string Bob = """{"displayName":"Bob","id":"bbbbbbbb-0000-0000-0000-000000000002","uniqueName":"bob@example.test"}""";
+        var revisions = $$$"""
+            {"count":3,"value":[
+             {"id":5,"rev":1,"fields":{"System.WorkItemType":"Bug","System.State":"Active","System.Title":"Crash",
+               "System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}","System.ChangedBy":{{{Alice}}},"System.ChangedDate":"{{{D(30)}}}"}},
+             {"id":5,"rev":2,"fields":{"System.WorkItemType":"Bug","System.State":"Resolved","System.Title":"Crash",
+               "System.History":"private triage note","System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}",
+               "System.ChangedBy":{{{Bob}}},"System.ChangedDate":"{{{D(20)}}}"}},
+             {"id":5,"rev":3,"fields":{"System.WorkItemType":"Bug","System.State":"Closed","System.Title":"Crash",
+               "System.CreatedBy":{{{Alice}}},"System.CreatedDate":"{{{D(30)}}}","System.ChangedBy":{{{Bob}}},"System.ChangedDate":"{{{D(10)}}}"}}]}
+            """;
+        var handler = new RoutingHandler(url =>
+            url.Contains("/git/pullrequests") ? StubHandler.Json("""{"value":[]}""") :
+            url.Contains("/wit/wiql") ? StubHandler.Json("""{"workItems":[{"id":5}]}""") :
+            url.Contains("/wit/workitems/5/revisions") ? StubHandler.Json(revisions) :
+            throw new InvalidOperationException("Unexpected API request: " + url));
+        var ctx = new Context(Args.Parse(["metrics", "--area", "Platform", "--project", "Platform", "--months", "3",
+            "--developers", "--format", "json"]), new Config(), new AdoClient("https://tfs", "pat", handler: handler));
+        var original = Console.Out;
+        using var writer = new StringWriter();
+        try { Console.SetOut(writer); Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx)); }
+        finally { Console.SetOut(original); }
+
+        var output = writer.ToString();
+        Assert.DoesNotContain("private triage note", output);
+        Assert.DoesNotContain("Crash", output);
+        Assert.DoesNotContain("example.test", output);
+        Assert.Contains(handler.Urls, u => u.Contains("/wit/workitems/5/revisions?$top=100&$skip=0"));
+        var developers = System.Text.Json.Nodes.JsonNode.Parse(output)!["developers"]!;
+        Assert.True((bool)developers["workItemsCollected"]!);
+        Assert.Equal(1, (int)developers["scopedWorkItems"]!);
+        Assert.Equal(0, (int)developers["workItemSourcesUnavailable"]!);
+        int Sum(string who, string field) => developers["yearRows"]!.AsArray()
+            .Where(r => (string?)r!["developer"] == who).Sum(r => (int?)r![field] ?? 0);
+        Assert.Equal(1, Sum("Alice", "workItemsCreated"));
+        Assert.Equal(1, Sum("Bob", "workItemsUpdated"));
+        Assert.Equal(1, Sum("Bob", "workItemComments"));
+        Assert.Equal(1, Sum("Bob", "workItemsResolved"));
+        Assert.Equal(1, Sum("Bob", "workItemsClosed"));
+        Assert.Equal(0, Sum("Bob", "workItemsReopened"));
+        Assert.Equal(2, Sum("Bob", "workItemRevisions"));
     }
 
     [Fact]

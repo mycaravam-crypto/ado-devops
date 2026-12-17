@@ -97,6 +97,34 @@ public sealed class DeveloperMetricsTests
     }
 
     [Fact]
+    public void AnnualAggregationDeduplicatesPeerPrsAndUsesOriginalDurations()
+    {
+        var a = Pr(1) with { CreationDate = Now.AddMonths(-2), ClosedDate = Now.AddMonths(-2).AddDays(1) };
+        var b = Pr(2) with { CreationDate = Now.AddMonths(-1), ClosedDate = Now.AddMonths(-1).AddDays(9) };
+        var c = Pr(3) with { CreationDate = Now.AddMonths(-1), ClosedDate = Now.AddMonths(-1).AddDays(10) };
+        var report = DevelopmentMetrics.Aggregate("Project", "Area", 24, Now, [a,b,c], 0);
+        var threads = new List<PrThread> { new(1, [
+            new(1, Bob, Now.AddMonths(-2), "text"), new(2, Bob, Now.AddMonths(-1), "text")
+        ]) };
+        var dashboard = DeveloperMetrics.CreateDashboard(report, [new(a, [], threads), new(b, [], []), new(c, [], [])]);
+        var alice = Assert.Single(dashboard.Developers.YearRows, r => r.Developer == "Alice" && r.Month == "2026");
+        var bob = Assert.Single(dashboard.Developers.YearRows, r => r.Developer == "Bob" && r.Month == "2026");
+        Assert.Equal(3, alice.Merged);
+        Assert.Equal(9, alice.MedianMergeDays);
+        Assert.Equal(2, bob.PeerComments);
+        Assert.Equal(1, bob.PeerPrs);
+        Assert.Equal(2, dashboard.Developers.Rows.Where(r => r.Developer == "Bob").Sum(r => r.PeerPrs));
+        Assert.True(alice.Partial);
+        var years = DeveloperMetrics.Years(dashboard.Timeline);
+        Assert.False(Assert.Single(years, y => y.Year == "2025").Partial);
+        Assert.True(Assert.Single(years, y => y.Year == "2026").Partial);
+        var html = DeveloperMetrics.DashboardHtml(dashboard);
+        Assert.Contains("value=\"2025\">2025 (full year)", html);
+        Assert.Contains("value=\"2026\">2026 (partial: 10/12 months observed)", html);
+        Assert.Contains("yearRows", html);
+    }
+
+    [Fact]
     public void EmptyDashboardKeepsReportingMonths()
     {
         var dashboard = DeveloperMetrics.CreateDashboard(Report(), []);

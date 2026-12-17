@@ -10,10 +10,19 @@ public static partial class DeveloperMetrics
     public sealed record Row(string Developer, string Month, bool Partial, int Opened, int Merged,
         int Abandoned, int Commits, int Comments, int PeerComments, int PeerPrs, double? MedianMergeDays);
     public sealed record Summary(IReadOnlyList<Row> Rows, int ScopedPrs, int CommitSourcesUnavailable,
-        int DiscussionSourcesUnavailable, int UnattributedEvents, int UnverifiedIdentities);
+        int DiscussionSourcesUnavailable, int UnattributedEvents, int UnverifiedIdentities)
+    {
+        public IReadOnlyList<Row> YearRows { get; init; } = [];
+    }
     public sealed record Dashboard(string Format, string Project, string Area, DateTimeOffset GeneratedAt,
         int Months, int UnlinkedPullRequests, IReadOnlyList<Period> Timeline, Summary Developers);
     public sealed record Period(string Month, bool Partial);
+    public sealed record YearPeriod(string Year, int ObservedMonths, bool Partial, string FirstMonth, string LastMonth);
+
+    public static IReadOnlyList<YearPeriod> Years(IReadOnlyList<Period> timeline) =>
+        timeline.GroupBy(m => m.Month[..4]).OrderBy(g => g.Key)
+            .Select(g => new YearPeriod(g.Key, g.Count(), g.Count() != 12 || g.Any(m => m.Partial),
+                g.Min(m => m.Month)!, g.Max(m => m.Month)!)).ToArray();
 
     public static Dashboard CreateDashboard(DevelopmentMetrics.Report report, IEnumerable<Input> source) =>
         new("ado.developer-metrics/v1", report.Project, report.Area, report.GeneratedAt, report.Months,
@@ -194,7 +203,22 @@ public static partial class DeveloperMetrics
             rows.Add(new(person.Value, month.Period, month.Partial, b.Opened, b.Merged, b.Abandoned,
                 b.Commits, b.Comments, b.PeerComments, b.PeerPrs.Count, median));
         }
+        // Annual rows use original event buckets, not rounded monthly medians or
+        // summed monthly distinct counts. No PR IDs or raw duration samples leave the aggregator.
+        var yearRows = new List<Row>();
+        var years = Years(report.Timeline.Select(m => new Period(m.Period, m.Partial)).ToArray());
+        foreach (var person in labels.OrderBy(p => p.Value, StringComparer.OrdinalIgnoreCase))
+        foreach (var year in years)
+        {
+            var observed = report.Timeline.Where(m => m.Period.StartsWith(year.Year, StringComparison.Ordinal))
+                .Select(m => buckets.GetValueOrDefault((person.Key, m.Period))).OfType<Bucket>().ToArray();
+            yearRows.Add(new(person.Value, year.Year, year.Partial,
+                observed.Sum(b => b.Opened), observed.Sum(b => b.Merged), observed.Sum(b => b.Abandoned),
+                observed.Sum(b => b.Commits), observed.Sum(b => b.Comments), observed.Sum(b => b.PeerComments),
+                observed.SelectMany(b => b.PeerPrs).Distinct().Count(),
+                DevelopmentMetrics.MedianDays(observed.SelectMany(b => b.MergedPrs))));
+        }
         return new(rows, inputs.Length, inputs.Count(i => i.Commits is null),
-            inputs.Count(i => i.Threads is null), unattributed, unverified.Count);
+            inputs.Count(i => i.Threads is null), unattributed, unverified.Count) { YearRows = yearRows };
     }
 }

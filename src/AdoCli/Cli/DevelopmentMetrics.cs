@@ -40,11 +40,7 @@ public static partial class DevelopmentMetrics
         double? AverageDays, IReadOnlyList<Month> Timeline,
         int Merged = 0, int Abandoned = 0, int OpenAtEnd = 0, double? MedianDays = null,
         int Commits = 0, double? AverageCommitsPerPr = null, int CommitCountUnavailable = 0,
-        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null)
-    {
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        public DeveloperMetrics.Summary? Developers { get; init; }
-    }
+        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null);
 
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
         IEnumerable<PullRequest> matched, int unlinked)
@@ -413,8 +409,6 @@ public static partial class DevelopmentMetrics
             .Append("Days open is closure minus creation, or the time open so far for PRs still open. ")
             .Append("Closed includes completed and abandoned PRs; average duration uses closure minus creation time and excludes records without valid dates. ")
             .Append("Missing or unlinked work items can cause undercounting. Times are UTC.</p>");
-        if (report.Developers is { } developers)
-            sb.Append(DeveloperMetrics.Html(developers));
         sb.Append(PrInventoryHtml(report));
         sb.Append("</main></body></html>");
         return sb.ToString();
@@ -876,7 +870,7 @@ public static partial class DevelopmentMetrics
             var commits = await commitsTask;
             var threads = await threadsTask;
             if (commits is null) commitErrors++;
-            inventory.Add(Detail(pr, commits?.Count, report.GeneratedAt));
+            if (!includeDevelopers) inventory.Add(Detail(pr, commits?.Count, report.GeneratedAt));
             if (includeDevelopers)
             {
                 if (threads is null) threadErrors++;
@@ -888,9 +882,14 @@ public static partial class DevelopmentMetrics
             Console.Error.WriteLine($"Warning: commit counts unavailable for {commitErrors} PRs.");
         if (threadErrors > 0)
             Console.Error.WriteLine($"Warning: discussion threads unavailable for {threadErrors} PRs; comment counts are lower bounds.");
-        report = WithPullRequests(report, inventory);
         if (includeDevelopers)
-            report = report with { Developers = DeveloperMetrics.Aggregate(report, developerInputs) };
+        {
+            var dashboard = DeveloperMetrics.CreateDashboard(report, developerInputs);
+            Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} developer report...");
+            return WriteOutput(ctx, format == "json"
+                ? JsonSerializer.Serialize(dashboard, Json.Options) + "\n" : DeveloperMetrics.DashboardHtml(dashboard));
+        }
+        report = WithPullRequests(report, inventory);
         if (scope == "area")
         {
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");
@@ -899,7 +898,11 @@ public static partial class DevelopmentMetrics
                 message => Console.Error.WriteLine(message), stageProgress) };
         }
         Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} report...");
-        var output = format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report);
+        return WriteOutput(ctx, format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report));
+    }
+
+    static int WriteOutput(Context ctx, string output)
+    {
         if (ctx.Args.Get("--output") is { } path)
         {
             File.WriteAllText(path, output);

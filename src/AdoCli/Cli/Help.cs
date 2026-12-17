@@ -300,7 +300,7 @@ public static class Help
         or its descendants. Unlinked PRs are excluded. Closed includes abandoned PRs.
         Use --scope repository to include all PRs in a named repository without Area Path filtering.\n        Progress messages are written to stderr (safe for JSON/HTML on stdout).\n        Monthly counts and elapsed closure time use UTC dates.
 
-        --developers adds observed contributor/month activity and PR discussion metrics.
+        --developers generates a standalone contributor dashboard (HTML or JSON), skipping test coverage.
         Counts are not individual productivity or quality scores; restrict access to the report.
 
         Examples:

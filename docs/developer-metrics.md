@@ -1,11 +1,13 @@
 # Developer contribution metrics
 
-Opt in to the developer section of the existing HTML dashboard or its JSON output:
+Use the standalone interactive developer dashboard or dedicated JSON output:
 
     ado metrics --area "Product\ALPHA" --months 12 --developers --output metrics.html
     ado metrics --scope repository --repo backend --months 12 --developers --format json
 
-The section follows the existing Area Path/repository PR scope and UTC calendar months. Select a month, contributor and metric, then compare observed counts or elapsed duration using the sortable table and relative bars. The current month is partial. All months displays developer-month rows, not period totals.
+The dashboard follows the existing Area Path/repository PR scope and UTC calendar months. It skips test coverage, story readiness and test plan collection. 
+
+Select a comparison month, focus KPI and any number of developers. The bar or donut chart compares that month; the line chart and heatmap span all report months using the same KPI and developer selection. Duration is bar-only because it is not additive. The latest completed month is selected initially (or the only available month). The current month is marked partial. Selected median is the median of selected developer-month values, not a pooled PR median. JSON uses `ado.developer-metrics/v1` and contains scope, timeline and the `developers` summary; it does not contain general report metrics or PR inventory.
 
 | KPI | Event and attribution |
 | --- | --- |
@@ -22,4 +24,4 @@ Missing commit/thread sources are reported separately and counts are observed lo
 
 This is not an authoritative team roster, attendance or productivity measure. Months without observed events are zero-filled for contributors observed elsewhere in the period. Commit history includes only commits returned by scoped PRs, not direct pushes or every branch. Comments on old PRs excluded by the existing candidate filter are not captured. Deleted and system comments are excluded; automation posting text may remain. Reviewer votes lack reliable historical event timestamps and are deliberately not counted as monthly review completions. No composite score or automatic individual performance decision is supported. Consider role, allocation, leave, task complexity and non-PR contributions independently. Restrict access to authorized readers and apply retention rules to named reports.
 
-The existing output is unchanged unless the flag is supplied. The HTML requires no external scripts or network connection.
+The standard report remains unchanged without the flag. Developer mode is a separate report, not a section in the standard report. The HTML requires no external scripts or network connection.

@@ -36,6 +36,10 @@ public sealed class DevelopmentMetricsRepositoryTests
             url.Contains("/pullrequests/1/workitems") ? StubHandler.Json("""{"value":[{"id":"10"},{"id":"11"}]}""") :
             url.Contains("/pullrequests/2/workitems") ? StubHandler.Json("""{"value":[{"id":"10"},{"id":"12"}]}""") :
             url.Contains("/pullrequests/3/workitems") ? StubHandler.Json("""{"value":[]}""") :
+            url.Contains("ids=99,100") ? StubHandler.Json("""
+                {"value":[{"id":99,"fields":{"System.WorkItemType":"Testfall","System.CreatedDate":"2024-01-01T00:00:00Z"}},
+                {"id":100,"fields":{"System.WorkItemType":"Fehler","System.CreatedDate":"2024-01-01T00:00:00Z"}}]}
+                """) :
             url.Contains("/wit/workitems?") ? StubHandler.Json("""
                 {"value":[{"id":10,"fields":{"System.WorkItemType":"User Story","System.CreatedDate":"2022-01-01T00:00:00Z"}},
                 {"id":11,"fields":{"System.WorkItemType":"Test Case","System.CreatedDate":"2023-01-01T00:00:00Z"}},
@@ -44,7 +48,9 @@ public sealed class DevelopmentMetricsRepositoryTests
             url.Contains("/wit/workitems/10?") ? StubHandler.Json("""
                 {"id":10,"fields":{"System.WorkItemType":"User Story","System.Title":"Story","System.State":"Active",
                 "Microsoft.VSTS.Common.AcceptanceCriteria":"<p>Criterion</p>"},
-                "relations":[{"rel":"Microsoft.VSTS.Common.TestedBy-Forward","url":"https://tfs/_apis/wit/workItems/99"}]}
+                "relations":[{"rel":"Microsoft.VSTS.Common.TestedBy-Forward","url":"https://tfs/_apis/wit/workItems/99"},
+                {"rel":"Microsoft.VSTS.Common.TestedBy-Forward","url":"https://tfs/_apis/wit/workItems/100"},
+                {"rel":"Microsoft.VSTS.Common.TestedBy-Forward","url":"https://tfs/_apis/wit/workItems/11"}]}
                 """) :
             url.Contains("/test/plans/1/suites/2/testcases") ? StubHandler.Json("""{"value":[{"testCase":{"id":99}}]}""") :
             url.Contains("/test/plans/1/suites") ? StubHandler.Json("""{"value":[{"id":2,"name":"Suite"}]}""") :
@@ -61,10 +67,13 @@ public sealed class DevelopmentMetricsRepositoryTests
         Assert.Equal(1, result.RepositoryWorkItems.PullRequestsWithoutLinks);
         Assert.True(result.RepositoryWorkItems.CoverageComplete);
         Assert.True(result.YearlyAchievements!.Complete);
-        Assert.Equal(3, result.YearlyAchievements.Years.Sum(y => y.WorkItemsCreated));
+        Assert.Equal(4, result.YearlyAchievements.Years.Sum(y => y.WorkItemsCreated));
+        Assert.Equal(1, result.YearlyAchievements.Detection!.IndirectTestCases);
+        Assert.Equal(1, result.YearlyAchievements.Detection.NonTestTargets);
+        Assert.Equal(1, result.YearlyAchievements.Years.Single(y => y.Year == 2024).CreatedByType["Test Case"]);
         Assert.Equal(2022, result.YearlyAchievements.Years[0].Year);
         Assert.Equal(1, result.YearlyAchievements.Years[0].CreatedByType["User Story"]);
-        Assert.Equal(1, result.YearlyAchievements.Years.Sum(y => y.CreatedByType["Test Case"]));
+        Assert.Equal(2, result.YearlyAchievements.Years.Sum(y => y.CreatedByType["Test Case"]));
         Assert.Equal(1, result.Tests!.UserStories);
         Assert.Equal(1, result.Tests.LinkedUserStories);
         Assert.Equal(1, result.Tests.StoriesWithAcceptanceCriteria);
@@ -123,7 +132,9 @@ public sealed class DevelopmentMetricsRepositoryTests
             report, [pr], [pr]);
         Assert.Null(result.Tests);
         Assert.False(result.RepositoryWorkItems!.CoverageAvailable);
-        Assert.True(result.YearlyAchievements!.Complete);
+        Assert.False(result.YearlyAchievements!.Complete);
+        Assert.Equal(1, result.YearlyAchievements.Detection!.UnavailableStorySources);
+        Assert.Equal(1, result.YearlyAchievements.Years.Sum(y => y.WorkItemsCreated));
         Assert.Equal(1, result.MatchedPullRequests);
         Assert.Contains("Tests &amp; coverage unavailable", DevelopmentMetrics.Html(result));
     }

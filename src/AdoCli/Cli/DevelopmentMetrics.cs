@@ -103,38 +103,32 @@ public static partial class DevelopmentMetrics
     static readonly System.Text.RegularExpressions.Regex Tags = new(@"<[^>]*>",
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    /// <summary>Area-scoped test inventory at report generation time; test plans count when they contain at least one test case from the area.</summary>
-    public static async Task<TestMetrics> CollectTestMetricsAsync(AdoClient client, string project, string area, Action<string>? progress = null, Action<string, int, int>? stageProgress = null)
+    /// <summary>Area test inventory using the same normalized discovery as annual counts.</summary>
+    public static async Task<TestMetrics?> CollectTestMetricsAsync(AdoClient client, string project, string area,
+        Action<string>? progress = null, Action<string, int, int>? stageProgress = null)
     {
-        area = NormalizeAreaPath(area);
-        var storyIds = (await client.QueryWorkItemIdsAsync(project, new WorkItemFilter
-        {
-            Everyone = true, Area = area, States = ["any"], Types = ["User Story"]
-        })).Distinct().ToList();
-        // Test Cases commonly live in a separate QA area. Count tested-by links from
-        // stories in the selected area regardless of the Test Case's own Area Path.
-        var areaCaseIds = (await client.QueryWorkItemIdsAsync(project, new WorkItemFilter
-        {
-            Everyone = true, Area = area, States = ["any"], Types = ["Test Case"]
-        })).ToHashSet();
-        return await CollectScopedTestMetricsAsync(client, project, storyIds, areaCaseIds, "area", progress, stageProgress);
+        var classifier = new WorkItemTypeClassifier(await TryFetchAsync(() => client.GetWorkItemTypesAsync(project)));
+        var (ids, items, complete) = await CollectAreaAchievementItemsAsync(client, project, area, stageProgress);
+        if (!complete || items.Count != ids.Count || items.Any(item => classifier.TypeOf(item).Length == 0)) return null;
+        var storyIds = items.Where(item => classifier.TypeOf(item) == "User Story").Select(item => item.Id).Order().ToArray();
+        var cases = items.Where(item => classifier.TypeOf(item) == "Test Case").Select(item => item.Id).ToHashSet();
+        var links = await CollectStoryTestLinksAsync(client, storyIds, items, classifier, stageProgress);
+        return links.Complete ? await CollectScopedTestMetricsAsync(client, project, links, cases, "area", progress, stageProgress) : null;
     }
 
     private static async Task<TestMetrics> CollectScopedTestMetricsAsync(AdoClient client, string project,
-        IReadOnlyList<int> storyIds, IReadOnlyCollection<int> directCaseIds, string scopeLabel,
+        StoryTestLinks links, IReadOnlyCollection<int> directCaseIds, string scopeLabel,
         Action<string>? progress, Action<string, int, int>? stageProgress)
     {
+        var storyIds = links.Stories;
         var linkedCaseIds = new HashSet<int>();
         var uncovered = 0;
         var missingCriteria = 0;
         var missingBoth = new List<StoryGap>();
         var storyInventory = new List<StoryReadiness>();
-        var storiesChecked = 0;
-        stageProgress?.Invoke("Story links", 0, storyIds.Count);
-        foreach (var id in storyIds)
+        foreach (var story in storyIds)
         {
-            var story = await client.GetWorkItemWithRelationsAsync(id);
-            var linked = LinkedTestCaseIds(story);
+            var linked = links.CasesFor(story);
             var readiness = DescribeStory(story, linked, client.Server, project);
             storyInventory.Add(readiness);
             if (linked.Count == 0) uncovered++;
@@ -144,7 +138,6 @@ public static partial class DevelopmentMetrics
                 if (linked.Count == 0) missingBoth.Add(new(story.Id, story.Field("System.Title"), readiness.Url));
             }
             linkedCaseIds.UnionWith(linked);
-            stageProgress?.Invoke("Story links", ++storiesChecked, storyIds.Count);
         }
         var testIds = directCaseIds.Union(linkedCaseIds).ToHashSet();
         progress?.Invoke($"Found {storyIds.Count} user stories, {directCaseIds.Count} test cases directly in {scopeLabel} scope, " +
@@ -361,6 +354,8 @@ public static partial class DevelopmentMetrics
             else if (!repoScope.CoverageComplete)
                 sb.Append("<p class=\"insight\"><strong>Incomplete repository coverage scope:</strong> coverage ratios describe only observed items and may not represent the repository as a whole.</p>");
         }
+        if (report.RepositoryWorkItems is null && report.YearlyAchievements?.Detection is not null && report.Tests is null)
+            sb.Append("<p class=\"insight\"><strong>Tests &amp; coverage unavailable:</strong> area item, story link or test plan data could not be completely retrieved.</p>");
         if (report.Tests is { } tests)
         {
             sb.Append("<h2>Tests &amp; coverage</h2><p class=\"muted\">")
@@ -435,7 +430,7 @@ public static partial class DevelopmentMetrics
         sb.Append("</tbody></table></div>").Append(InteractiveChart(report)).Append("<h2>Scope and definitions</h2><p class=\"muted\">")
             .Append(report.RepositoryWorkItems is null
                 ? "A PR belongs to the selected Area Path only if it is linked to at least one work item in that area or a child area. "
-                : "All PRs in the selected repository qualify, including PRs without linked work items. Annual work item counts use explicit links from all available repository PRs, not Area Path or the selected PR month window. ")
+                : "All PRs in the selected repository qualify, including PRs without linked work items. Annual work item counts use explicit links from all available repository PRs plus verified test cases linked from those user stories, not Area Path or the selected PR month window. ")
             .Append("Unlinked PRs among the date-range candidates: ").Append(report.UnlinkedPullRequests).Append(". ")
             .Append("Opened and closed are separate monthly event counts, not a cohort conversion rate. ")
             .Append("Closed / opened compares those two counts; above 100% means more PRs were closed than opened. ")
@@ -933,24 +928,40 @@ public static partial class DevelopmentMetrics
                 ? JsonSerializer.Serialize(dashboard, Json.Options) + "\n" : DeveloperMetrics.DashboardHtml(dashboard));
         }
         report = WithPullRequests(report, inventory);
+        var classifier = new WorkItemTypeClassifier(await TryFetchAsync(() => ctx.Client.GetWorkItemTypesAsync(project)),
+            ctx.Args.Get("--type-aliases"));
         if (scope == "area")
         {
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");
             Console.Error.WriteLine("Collecting yearly work item achievements...");
-            var achievements = await CollectYearlyAchievementsAsync(ctx.Client, project, selectedAreaForTests,
-                report.GeneratedAt, stageProgress);
+            var (ids, items, complete) = await CollectAreaAchievementItemsAsync(ctx.Client, project, selectedAreaForTests, stageProgress);
+            var achievements = AggregateYearlyAchievements(report.GeneratedAt, ids, items, complete, classifier);
+            var storyIds = items.Where(item => classifier.TypeOf(item) == "User Story").Select(item => item.Id).Order().ToArray();
+            var caseIds = items.Where(item => classifier.TypeOf(item) == "Test Case").Select(item => item.Id).ToHashSet();
+            var links = await CollectStoryTestLinksAsync(ctx.Client, storyIds, items, classifier, stageProgress);
+            report = report with { YearlyAchievements = achievements with
+            {
+                Detection = new(ids.Count, 0, links.UnavailableTargets.Count, links.UnavailableStories, links.NonTestTargets)
+            } };
             if (!achievements.Complete)
-                Console.Error.WriteLine($"Warning: annual achievements may be incomplete (query complete: {achievements.QueryComplete}; unavailable items: {achievements.UnavailableItems}).");
-            report = report with { YearlyAchievements = achievements };
-            Console.Error.WriteLine("Collecting area test coverage metrics...");
-            report = report with { Tests = await CollectTestMetricsAsync(ctx.Client, project, selectedAreaForTests,
-                message => Console.Error.WriteLine(message), stageProgress) };
+                Console.Error.WriteLine("Warning: annual achievements may be incomplete.");
+            if (complete && items.Count == ids.Count && items.All(item => classifier.TypeOf(item).Length > 0) && links.Complete)
+            {
+                try
+                {
+                    report = report with { Tests = await CollectScopedTestMetricsAsync(ctx.Client, project, links, caseIds, "area",
+                        message => Console.Error.WriteLine(message), stageProgress) };
+                }
+                catch (AdoException) { Console.Error.WriteLine("Warning: area test plan data unavailable."); }
+            }
+            if (report.Tests is null)
+                Console.Error.WriteLine("Warning: area test coverage unavailable; PR and annual metrics retained.");
         }
         else if (repositoryHistory is not null)
         {
             Console.Error.WriteLine("Collecting work items linked to repository PRs across all available history...");
             report = await CollectRepositoryMetricsAsync(ctx.Client, report, repositoryHistory, matched,
-                message => Console.Error.WriteLine(message), stageProgress);
+                message => Console.Error.WriteLine(message), stageProgress, classifier);
         }
         Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} report...");
         return WriteOutput(ctx, format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report));

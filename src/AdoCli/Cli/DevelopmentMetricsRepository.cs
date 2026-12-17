@@ -5,7 +5,7 @@ using AdoCli.Api;
 public static partial class DevelopmentMetrics
 {
     private const string RepositoryAchievementScope =
-        "Work items directly linked to repository PRs across all available history; all visible types and states";
+        "Work items directly linked to repository PRs across all available history plus verified story-linked test cases; all visible types and states";
 
     public sealed record RepositoryWorkItemScope(int ScannedPullRequests, int PullRequestsWithoutLinks,
         int UnavailableLinkSources, int ScopedItems, int UnavailableItemTypes, bool CoverageAvailable)
@@ -17,8 +17,10 @@ public static partial class DevelopmentMetrics
     /// The rolling PR window affects only PR metrics, not annual achievements or current coverage.</summary>
     public static async Task<Report> CollectRepositoryMetricsAsync(AdoClient client, Report report,
         IEnumerable<PullRequest> history, IEnumerable<PullRequest> candidates,
-        Action<string>? progress = null, Action<string, int, int>? stageProgress = null)
+        Action<string>? progress = null, Action<string, int, int>? stageProgress = null,
+        WorkItemTypeClassifier? classifier = null)
     {
+        classifier ??= new();
         var prs = history.DistinctBy(pr => (pr.Repository.Id, pr.PullRequestId)).ToArray();
         var candidateKeys = candidates.Select(pr => (pr.Repository.Id, pr.PullRequestId)).ToHashSet();
         var ids = new HashSet<int>();
@@ -53,22 +55,33 @@ public static partial class DevelopmentMetrics
         }
 
         var typed = items.DistinctBy(item => item.Id)
-            .Where(item => !string.IsNullOrWhiteSpace(item.Field("System.WorkItemType"))).ToArray();
-        var achievements = AggregateYearlyAchievements(report.GeneratedAt, ids, items, unavailableLinks == 0)
-            with { Scope = RepositoryAchievementScope };
-        var storyIds = typed.Where(item => item.Field("System.WorkItemType").Trim().Equals("User Story", StringComparison.OrdinalIgnoreCase))
+            .Where(item => classifier.TypeOf(item).Length > 0).ToArray();
+        var storyIds = typed.Where(item => classifier.TypeOf(item) == "User Story")
             .Select(item => item.Id).Order().ToArray();
-        var caseIds = typed.Where(item => item.Field("System.WorkItemType").Trim().Equals("Test Case", StringComparison.OrdinalIgnoreCase))
+        var caseIds = typed.Where(item => classifier.TypeOf(item) == "Test Case")
             .Select(item => item.Id).ToHashSet();
+        var links = await CollectStoryTestLinksAsync(client, storyIds, typed, classifier, stageProgress);
+        var additionalCases = links.VerifiedCases.Values.Where(item => !ids.Contains(item.Id)).ToArray();
+        var annualIds = ids.Union(additionalCases.Select(item => item.Id)).Union(links.UnavailableTargets).ToHashSet();
+        var typedIds = typed.Select(item => item.Id).ToHashSet();
+        var annualItems = typed.Concat(links.VerifiedCases.Values.Where(item => !typedIds.Contains(item.Id))).ToArray();
+        var achievements = AggregateYearlyAchievements(report.GeneratedAt, annualIds, annualItems,
+            unavailableLinks == 0 && links.UnavailableStories == 0, classifier) with
+        {
+            Scope = RepositoryAchievementScope,
+            Detection = new(ids.Count, additionalCases.Length, links.UnavailableTargets.Count, links.UnavailableStories, links.NonTestTargets)
+        };
 
-        progress?.Invoke($"Repository work items: {ids.Count} unique IDs, {unavailableLinks} unavailable PR link sources, {ids.Count - typed.Length} unavailable item types.");
+        progress?.Invoke($"Repository work items: {ids.Count} directly linked IDs, {additionalCases.Length} additional verified test cases, {unavailableLinks} unavailable PR link sources, {ids.Count - typed.Length} unavailable item types.");
         TestMetrics? tests = null;
-        // A failed story or plan read cannot be treated as evidence of missing coverage.
         try
         {
-            tests = await CollectScopedTestMetricsAsync(client, report.Project, storyIds, caseIds, "repository", progress, stageProgress);
+            if (links.Complete)
+                tests = await CollectScopedTestMetricsAsync(client, report.Project, links, caseIds, "repository", progress, stageProgress);
         }
-        catch (AdoException) { progress?.Invoke("Warning: repository test coverage unavailable; PR metrics and annual achievements are retained."); }
+        catch (AdoException) { /* Retain the annual and PR metrics. */ }
+        if (tests is null)
+            progress?.Invoke("Warning: repository test coverage unavailable; PR metrics and annual achievements are retained.");
         if (!achievements.Complete)
             progress?.Invoke($"Warning: annual achievements may be incomplete ({achievements.UnavailableItems} unavailable items).");
 

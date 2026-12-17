@@ -299,8 +299,10 @@ public static class Help
         PRs are attributed only through linked work items in the selected Area Path
         or its descendants. Unlinked PRs are excluded. Closed includes abandoned PRs.
         Use --scope repository to include all PRs in a named repository without Area Path filtering.
-        Overall repository reports count work items linked to all available repository PRs, independently of --months.
-        Current test coverage also includes Tested By links from those stories; plan assignment uses the selected project.
+        Overall repository reports count PR-linked items and verified story-linked test cases, independently of --months.
+        Both scopes normalize known localized work item names; optional --type-aliases "Name=Canonical Type,...".
+        The annual HTML chart has year and type selectors; PR metrics and coverage are not filtered by them.
+        Plan assignment uses the selected project.
         Progress messages are written to stderr (safe for JSON/HTML on stdout).
         Monthly counts and elapsed closure time use UTC dates.
 

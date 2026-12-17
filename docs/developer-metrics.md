@@ -5,7 +5,9 @@ Use the standalone interactive developer dashboard or dedicated JSON output:
     ado metrics --area "Product\ALPHA" --months 12 --developers --output metrics.html
     ado metrics --scope repository --repo backend --months 12 --developers --format json
 
-The dashboard follows the existing Area Path/repository PR scope and UTC calendar months. It skips test coverage, story readiness and test plan collection. Select a comparison month, focus KPI and any number of developers. The bar or donut chart compares that month; the line chart and heatmap span all report months using the same KPI and developer selection. Duration is bar-only because it is not additive. The latest completed month is selected initially (or the only available month). The current month is marked partial. Selected median is the median of selected developer-month values, not a pooled PR median. JSON uses `ado.developer-metrics/v1` and contains scope, timeline and the `developers` summary; it does not contain general report metrics or PR inventory.
+The dashboard follows the existing Area Path/repository PR scope and UTC calendar months. It skips test coverage, story readiness and test plan collection. 
+
+Select a comparison month, focus KPI and any number of developers. The bar or donut chart compares that month; the line chart and heatmap span all report months using the same KPI and developer selection. Duration is bar-only because it is not additive. The latest completed month is selected initially (or the only available month). The current month is marked partial. Selected median is the median of selected developer-month values, not a pooled PR median. JSON uses `ado.developer-metrics/v1` and contains scope, timeline and the `developers` summary; it does not contain general report metrics or PR inventory.
 
 | KPI | Event and attribution |
 | --- | --- |

@@ -1,8 +1,6 @@
 namespace AdoCli.Cli;
 
 using System.Globalization;
-using System.Net;
-using System.Text;
 using AdoCli.Api;
 
 /// <summary>Observed contribution events in the existing report's PR scope, not a productivity score.</summary>
@@ -198,106 +196,5 @@ public static partial class DeveloperMetrics
         }
         return new(rows, inputs.Length, inputs.Count(i => i.Commits is null),
             inputs.Count(i => i.Threads is null), unattributed, unverified.Count);
-    }
-
-    public static string Html(Summary summary)
-    {
-        static string E(string value) => WebUtility.HtmlEncode(value);
-        static string V(double? value) => value?.ToString("0.#", CultureInfo.InvariantCulture) ?? "n/a";
-        var sb = new StringBuilder("""
-            <section id="developer-metrics" aria-labelledby="developer-title">
-            <h2 id="developer-title">Developer contribution by month</h2>
-            <p class="muted">Observed PR-scoped activity, not a productivity or quality rating. UTC calendar months; partial months are marked. Zero means no observed events, not no work. The observed contributor set is not a team roster.</p>
-            <div class="kpis">
-            """);
-        foreach (var (label, value) in new[] {
-            ("Observed contributors", summary.Rows.Select(r => r.Developer).Distinct().Count()),
-            ("PRs in scope", summary.ScopedPrs), ("PR commit sources unavailable", summary.CommitSourcesUnavailable),
-            ("PR discussion sources unavailable", summary.DiscussionSourcesUnavailable),
-            ("Unattributed or undated records", summary.UnattributedEvents), ("Unverified identities", summary.UnverifiedIdentities) })
-            sb.Append("<div class=\"kpi\"><strong>").Append(value).Append("</strong><span>").Append(E(label)).Append("</span></div>");
-        sb.Append("""
-            </div><p class="muted">Commit and comment counts are lower bounds if any source is unavailable. Git commits are counted once per repository/SHA by author date. Only commits and text comments on PRs included in the existing report are observed; direct pushes, deleted comments and system events are excluded. Peer comments are discussion activity, not formal review votes. Git identities are joined only on an unambiguous ADO unique name/email match. Unverified names may be ambiguous. Bots using normal text comments may remain. Median merge duration uses completed PRs with valid dates.</p>
-            <div class="dev-controls"><label>Month <select id="dev-month"><option value="">All months</option>
-            """);
-        foreach (var month in summary.Rows.Select(r => (r.Month, r.Partial)).Distinct().OrderByDescending(m => m.Month))
-            sb.Append("<option value=\"").Append(E(month.Month)).Append("\">").Append(E(month.Month))
-                .Append(month.Partial ? " (partial)" : "").Append("</option>");
-        sb.Append("</select></label><label>Contributor <select id=\"dev-person\"><option value=\"\">All contributors</option>");
-        foreach (var person in summary.Rows.Select(r => r.Developer).Distinct().Order(StringComparer.OrdinalIgnoreCase))
-            sb.Append("<option value=\"").Append(E(person)).Append("\">").Append(E(person)).Append("</option>");
-        sb.Append("""
-            </select></label><label>Compare / sort by <select id="dev-metric">
-            <option value="2">PRs opened</option><option value="3">PRs merged</option>
-            <option value="4">PRs abandoned</option><option value="5">Commits</option>
-            <option value="6">Comments</option><option value="7">Peer comments</option>
-            <option value="8">Peer PRs discussed</option><option value="9">Median merge days</option>
-            </select></label><label>Order <select id="dev-order"><option value="desc">Highest first</option>
-            <option value="asc">Lowest first</option></select></label></div>
-            <p id="dev-status" class="muted" aria-live="polite"></p>
-            <div class="scroll"><table id="dev-table"><thead><tr><th>Contributor</th><th>Month</th>
-            <th>PRs opened</th><th>PRs merged</th><th>PRs abandoned</th><th>Commits</th>
-            <th>Comments</th><th>Peer comments</th><th>Peer PRs discussed</th><th>Median merge days</th>
-            <th>Selected metric</th></tr></thead><tbody>
-            """);
-        foreach (var r in summary.Rows)
-        {
-            sb.Append("<tr data-month=\"").Append(E(r.Month)).Append("\" data-person=\"").Append(E(r.Developer))
-                .Append("\"><td>").Append(E(r.Developer)).Append("</td><td>").Append(E(r.Month))
-                .Append(r.Partial ? " (partial)" : "").Append("</td>");
-            foreach (var value in new[] { r.Opened, r.Merged, r.Abandoned, r.Commits, r.Comments, r.PeerComments, r.PeerPrs })
-                sb.Append("<td>").Append(value).Append("</td>");
-            sb.Append("<td>").Append(V(r.MedianMergeDays)).Append("</td><td class=\"dev-volume\"></td></tr>");
-        }
-        sb.Append("""
-            </tbody></table></div>
-            <p class="muted">Comparison bars use the maximum visible value of the chosen metric, not a target or score. Select one completed month for like-for-like calendar comparison; account for allocation, leave, task complexity and non-PR work separately.</p>
-            <style>
-            .dev-controls{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}
-            .dev-controls label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
-            .dev-controls select{max-width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
-            #dev-table td:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
-            #dev-table th{white-space:nowrap}#dev-table tr[hidden]{display:none}
-            .dev-volume{min-width:110px}.dev-volume .bar{background:var(--accent)}
-            </style>
-            <script>
-            (() => {
-                const section = document.getElementById('developer-metrics');
-                const month = section.querySelector('#dev-month'), person = section.querySelector('#dev-person');
-                const metric = section.querySelector('#dev-metric'), order = section.querySelector('#dev-order');
-                const body = section.querySelector('tbody'), rows = Array.from(body.rows);
-                const val = row => { const text = row.cells[Number(metric.value)].textContent;
-                    return text === 'n/a' ? null : Number(text); };
-                function render() {
-                    const visible = rows.filter(r => (!month.value || r.dataset.month === month.value) &&
-                        (!person.value || r.dataset.person === person.value));
-                    const shown = new Set(visible);
-                    rows.forEach(r => { r.hidden = !shown.has(r); });
-                    visible.sort((a,b) => {
-                        const x = val(a), y = val(b);
-                        if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
-                        return (order.value === 'asc' ? x-y : y-x) ||
-                            a.dataset.person.localeCompare(b.dataset.person) || a.dataset.month.localeCompare(b.dataset.month);
-                    });
-                    const max = visible.reduce((m,r) => Math.max(m,val(r) ?? 0), 0);
-                    visible.forEach(r => {
-                        const v = val(r), cell = r.cells[10];
-                        cell.replaceChildren();
-                        if (v !== null) {
-                            const bar = document.createElement('div');
-                            bar.className = 'bar'; bar.style.width = (max ? v/max*100 : 0) + '%';
-                            bar.setAttribute('aria-hidden','true'); cell.append(bar);
-                        }
-                        body.append(r);
-                    });
-                    section.querySelector('#dev-status').textContent = visible.length + ' developer-month rows · ' +
-                        metric.options[metric.selectedIndex].text + (visible.length ? '' : ' · no observed contributors');
-                }
-                [month,person,metric,order].forEach(c => c.addEventListener('change',render));
-                render();
-            })();
-            </script></section>
-            """);
-        return sb.ToString();
     }
 }

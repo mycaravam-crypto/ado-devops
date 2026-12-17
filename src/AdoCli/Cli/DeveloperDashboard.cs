@@ -152,7 +152,7 @@ public static partial class DeveloperMetrics
             const rows=names.map(name=>({name,i:byPerson.get(name).i,row:byPerson.get(name).months.get(month.value),v:get(name,month.value,key)}));
             rows.sort((a,b)=>a.v==null||b.v==null?(a.v==null&&b.v==null?a.name.localeCompare(b.name):a.v==null?1:-1):
               (order.value==='asc'?a.v-b.v:b.v-a.v)||a.name.localeCompare(b.name));
-            const vals=rows.map(r=>r.v).filter(v=>v!=null), total=vals.reduce((s,v)=>s+v,0), med=median(vals), max=Math.max(1,...vals);
+            const vals=rows.map(r=>r.v).filter(v=>v!=null), total=vals.reduce((s,v)=>s+v,0), med=median(vals), max=Math.max(0,...vals)||1;
             $('dev-context').textContent=(current?current.month+(current.partial?' · partial month':' · completed month'):'No reporting month')+' · '+title();
             const cards=$('dev-cards');cards.replaceChildren(card('Selected contributors',names.length),
               card(duration?'Contributors with duration':'Selected total',duration?vals.length:vals.length?fmt(total):'n/a'),
@@ -177,7 +177,8 @@ public static partial class DeveloperMetrics
             }else{
               const layout=el('div','donut-layout'), plot=svg('svg',{viewBox:'0 0 220 220',role:'img','aria-label':title()+' contribution shares; exact values in legend'});
               const circumference=2*Math.PI*77;let offset=0;
-              rows.filter(r=>r.v>0).forEach(r=>{const length=r.v/total*circumference;plot.append(svg('circle',{cx:110,cy:110,r:77,fill:'none',stroke:color(r.i),'stroke-width':30,'stroke-dasharray':length+' '+(circumference-length),'stroke-dashoffset':-offset,transform:'rotate(-90 110 110)'}));offset+=length;});
+              const slices=rows.filter(r=>r.v>0),gap=slices.length>1?Math.min(2,circumference/slices.length/4):0;
+              slices.forEach(r=>{const length=r.v/total*circumference,drawn=Math.max(length-gap,0.5);plot.append(svg('circle',{cx:110,cy:110,r:77,fill:'none',stroke:color(r.i),'stroke-width':30,'stroke-dasharray':drawn+' '+(circumference-drawn),'stroke-dashoffset':-offset,transform:'rotate(-90 110 110)'}));offset+=length;});
               plot.append(svg('text',{x:110,y:106,'text-anchor':'middle','font-size':25,'font-weight':600,fill:'currentColor'},fmt(total)),svg('text',{x:110,y:124,'text-anchor':'middle','font-size':11,fill:'currentColor'},'Selected total'));
               const legend=el('div','legend');rows.forEach(r=>{const line=el('div','legend-row'),dot=el('span','dot');dot.style.background=color(r.i);line.append(dot,el('span','',r.name),el('span','num',fmt(r.v)+' · '+(r.v==null?'n/a':fmt(r.v/total*100)+'%')));legend.append(line);});layout.append(plot,legend);host.append(layout);
             }
@@ -195,7 +196,7 @@ public static partial class DeveloperMetrics
             const values=names.flatMap(n=>months.map(m=>get(n,m.month,key))).filter(v=>v!=null);
             if(!names.length||!months.length||!values.length){empty(host,'No trend values for this selection.');return;}
             const w=Math.max(760,months.length*64+96), h=250,left=50,right=w-20,top=16,bottom=206;
-            const max=Math.max(1,...values), x=i=>months.length===1?(left+right)/2:left+i*(right-left)/(months.length-1), y=v=>bottom-v/max*(bottom-top);
+            const max=Math.max(0,...values)||1, x=i=>months.length===1?(left+right)/2:left+i*(right-left)/(months.length-1), y=v=>bottom-v/max*(bottom-top);
             const plot=svg('svg',{viewBox:'0 0 '+w+' '+h,role:'img','aria-label':title()+' monthly trend; exact values in heatmap',class:'trend-svg'});
             plot.style.minWidth=w+'px';
             for(let i=0;i<=4;i++){const v=max*i/4,yy=y(v);plot.append(svg('line',{x1:left,x2:right,y1:yy,y2:yy,stroke:'currentColor',opacity:.14}),svg('text',{x:left-8,y:yy+4,'text-anchor':'end','font-size':11,fill:'currentColor'},fmt(v)));}
@@ -209,7 +210,7 @@ public static partial class DeveloperMetrics
           }
           function renderHeat(names,key) {
             const host=$('dev-heat');host.replaceChildren();if(!names.length||!months.length){empty(host,'No contributors selected.');return;}
-            const values=names.flatMap(n=>months.map(m=>get(n,m.month,key))).filter(v=>v!=null),max=Math.max(1,...values);
+            const values=names.flatMap(n=>months.map(m=>get(n,m.month,key))).filter(v=>v!=null),max=Math.max(0,...values)||1;
             const table=el('table'),head=el('thead'),tr=el('tr');tableCell(tr,'th','Contributor');months.forEach(m=>tableCell(tr,'th',m.month+(m.partial?'*':'')));head.append(tr);table.append(head);
             const body=el('tbody');names.forEach(n=>{const row=el('tr');tableCell(row,'td',n);months.forEach(m=>{const v=get(n,m.month,key),cell=tableCell(row,'td',null,'heat-cell'),value=el('span','',fmt(v));
               if(v!=null&&v>0){const strength=Math.round(v/max*65);value.style.background='color-mix(in srgb, var(--accent) '+strength+'%, var(--surface))';}

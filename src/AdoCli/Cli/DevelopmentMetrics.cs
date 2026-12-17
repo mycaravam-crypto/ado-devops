@@ -40,11 +40,7 @@ public static partial class DevelopmentMetrics
         double? AverageDays, IReadOnlyList<Month> Timeline,
         int Merged = 0, int Abandoned = 0, int OpenAtEnd = 0, double? MedianDays = null,
         int Commits = 0, double? AverageCommitsPerPr = null, int CommitCountUnavailable = 0,
-        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null)
-    {
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        public DeveloperMetrics.Summary? Developers { get; init; }
-    }
+        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null);
 
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
         IEnumerable<PullRequest> matched, int unlinked)
@@ -413,8 +409,6 @@ public static partial class DevelopmentMetrics
             .Append("Days open is closure minus creation, or the time open so far for PRs still open. ")
             .Append("Closed includes completed and abandoned PRs; average duration uses closure minus creation time and excludes records without valid dates. ")
             .Append("Missing or unlinked work items can cause undercounting. Times are UTC.</p>");
-        if (report.Developers is { } developers)
-            sb.Append(DeveloperMetrics.Html(developers));
         sb.Append(PrInventoryHtml(report));
         sb.Append("</main></body></html>");
         return sb.ToString();

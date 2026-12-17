@@ -56,7 +56,8 @@ public sealed class DeveloperMetricsTests
         Assert.Equal(1, result.UnverifiedIdentities);
         Assert.Equal(0, result.Rows.Where(r => r.Developer == "Alice").Sum(r => r.Commits));
         Assert.Equal(1, result.Rows.Where(r => r.Developer.Contains("unverified identity")).Sum(r => r.Commits));
-        var html = DevelopmentMetrics.Html(Report(a,b) with { Developers = result });
+        var html = DeveloperMetrics.DashboardHtml(DeveloperMetrics.CreateDashboard(Report(a,b),
+            [new(a,null,null),new(b,[new Commit("x", null, new GitUser("Alice", Now.UtcDateTime,"different@example.test"))],[])]));
         Assert.Contains("developer-metrics", html);
         Assert.Contains("dev-month", html);
         Assert.DoesNotContain("different@example.test", html);
@@ -66,11 +67,10 @@ public sealed class DeveloperMetricsTests
     public void HtmlEscapesContributorLabelsAndHandlesEmptyScope()
     {
         var a = Pr(1) with { CreatedBy = new IdentityRef("<script>bad</script>") };
-        var summary = DeveloperMetrics.Aggregate(Report(a), [new(a,[],[])]);
-        var html = DeveloperMetrics.Html(summary);
+        var html = DeveloperMetrics.DashboardHtml(DeveloperMetrics.CreateDashboard(Report(a), [new(a,[],[])]));
         Assert.Contains("&lt;script&gt;bad&lt;/script&gt;", html);
         Assert.DoesNotContain("<script>bad</script>", html);
-        Assert.Contains("<option value=\"&lt;script&gt;bad&lt;/script&gt; (unverified identity)\">", html);
+        Assert.Contains("&lt;script&gt;bad&lt;/script&gt; (unverified identity)</span>", html);
         Assert.Empty(DeveloperMetrics.Aggregate(Report(), []).Rows);
     }
 

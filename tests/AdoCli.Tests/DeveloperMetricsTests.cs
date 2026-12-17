@@ -147,6 +147,47 @@ public sealed class DeveloperMetricsTests
     }
 
     [Fact]
+    public void WorkItemOnlyContributorsAndAnnualDistinctInteractions()
+    {
+        var events = new WorkItemContributionMetrics.Event[]
+        {
+            new(42, 1, Bob, Now.AddMonths(-1), true, false, false, false, false, false),
+            new(42, 2, Bob, Now.AddDays(-1), false, true, true, true, false, false),
+            new(42, 2, Bob, Now.AddDays(-1), false, true, true, true, false, false)
+        };
+        var collection = new WorkItemContributionMetrics.Collection(events, 1, 0, "Area", [], ["Resolved"], ["Closed"]);
+        var result = DeveloperMetrics.Aggregate(Report(), [], collection);
+        var annual = Assert.Single(result.YearRows);
+        Assert.Equal("Bob", annual.Developer);
+        Assert.Equal(1, annual.WorkItemsCreated);
+        Assert.Equal(1, annual.WorkItemsUpdated);
+        Assert.Equal(1, annual.WorkItemsInteracted);
+        Assert.Equal(1, annual.WorkItemComments);
+        Assert.Equal(1, annual.WorkItemsResolved);
+        Assert.Equal(2, annual.WorkItemRevisions);
+        Assert.Equal(2, result.Rows.Sum(r => r.WorkItemsInteracted));
+        Assert.Equal(100d, Assert.Single(result.DefaultIndices, r => r.Period == "2026").Index);
+        var missing = DeveloperMetrics.Aggregate(Report(), [], collection with { Unavailable = 1 });
+        Assert.Null(Assert.Single(missing.DefaultIndices, r => r.Period == "2026").Index);
+    }
+
+    [Fact]
+    public void IndexNormalizesDimensionsAndOmitsZeroMeans()
+    {
+        var a = new DeveloperMetrics.Row("A", "2026-10", false, 0, 12, 0, 0, 0, 0, 8, null) { WorkItemsInteracted = 24 };
+        var b = a with { Developer = "B", Merged = 8, PeerPrs = 10, WorkItemsInteracted = 20 };
+        var c = a with { Developer = "C", Merged = 4, PeerPrs = 12, WorkItemsInteracted = 16 };
+        var coverage = new DeveloperMetrics.Summary([], 0, 0, 0, 0, 0) { WorkItemsCollected = true };
+        var scores = ContributionIndex.Calculate([a,b,c], coverage);
+        Assert.Equal(116.6666666667, scores[0].Index!.Value, 8);
+        Assert.Equal(100d, scores[0].Median);
+        Assert.Equal(16.6666666667, scores[0].DeviationPercent!.Value, 8);
+        Assert.Equal(115d, ContributionIndex.Calculate([a,b,c], coverage with { WorkItemSourcesUnavailable = 1 })[0].Index);
+        var zero = a with { Merged = 0, PeerPrs = 0, WorkItemsInteracted = 0 };
+        Assert.Null(Assert.Single(ContributionIndex.Calculate([zero], coverage)).Index);
+    }
+
+    [Fact]
     public void PullRequestWithoutCreatorIsCountedAsUnattributed()
     {
         var a = Pr(1) with { CreatedBy = null! };
@@ -193,6 +234,7 @@ public sealed class DeveloperMetricsCommandTests
               {"id":2,"author":{{Bob}},"publishedDate":"{{D(TimeSpan.FromHours(9))}}","commentType":"system"}]}]}
             """;
         var handler = new RoutingHandler(url =>
+            url.Contains("/workitems") ? StubHandler.Json("""{"value":[]}""") :
             url.Contains("/pullrequests/8/threads") ? new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden) :
             url.Contains("/threads") ? StubHandler.Json(threads) :
             url.Contains("/commits") ? StubHandler.Json(commits) :
@@ -232,9 +274,10 @@ public sealed class DeveloperMetricsCommandTests
     [Fact]
     public async Task AreaDeveloperModeSkipsCoverageAndInventory()
     {
-        // Empty project is sufficient to verify the developer path does not query WIQL or test plans.
+        // Developer mode queries work items independently, even without PRs.
         var handler = new RoutingHandler(url => url.Contains("/git/pullrequests")
             ? StubHandler.Json("""{"value":[]}""")
+            : url.Contains("/wit/wiql") ? StubHandler.Json("""{"workItems":[]}""")
             : throw new InvalidOperationException("Unexpected API request: " + url));
         var ctx = new Context(Args.Parse(["metrics", "--area", "Platform", "--project", "Platform",
             "--developers", "--format", "html"]), new Config(), new AdoClient("https://tfs", "pat", handler: handler));
@@ -243,7 +286,8 @@ public sealed class DeveloperMetricsCommandTests
         try { Console.SetOut(writer); Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx)); }
         finally { Console.SetOut(original); }
         Assert.NotEmpty(handler.Urls);
-        Assert.All(handler.Urls, url => Assert.Contains("/git/pullrequests", url));
+        Assert.Contains(handler.Urls, url => url.Contains("/wit/wiql"));
+        Assert.DoesNotContain(handler.Urls, url => url.Contains("/test/"));
         Assert.Contains("Developer contribution by month", writer.ToString());
         Assert.DoesNotContain("Tests &amp; coverage", writer.ToString());
         Assert.DoesNotContain("Pull requests in scope", writer.ToString());

@@ -40,7 +40,11 @@ public static partial class DevelopmentMetrics
         double? AverageDays, IReadOnlyList<Month> Timeline,
         int Merged = 0, int Abandoned = 0, int OpenAtEnd = 0, double? MedianDays = null,
         int Commits = 0, double? AverageCommitsPerPr = null, int CommitCountUnavailable = 0,
-        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null);
+        IReadOnlyList<PrDetail>? PullRequests = null, TestMetrics? Tests = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public DeveloperMetrics.Summary? Developers { get; init; }
+    }
 
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
         IEnumerable<PullRequest> matched, int unlinked)
@@ -409,6 +413,8 @@ public static partial class DevelopmentMetrics
             .Append("Days open is closure minus creation, or the time open so far for PRs still open. ")
             .Append("Closed includes completed and abandoned PRs; average duration uses closure minus creation time and excludes records without valid dates. ")
             .Append("Missing or unlinked work items can cause undercounting. Times are UTC.</p>");
+        if (report.Developers is { } developers)
+            sb.Append(DeveloperMetrics.Html(developers));
         sb.Append(PrInventoryHtml(report));
         sb.Append("</main></body></html>");
         return sb.ToString();
@@ -844,21 +850,40 @@ public static partial class DevelopmentMetrics
         var report = Aggregate(project, displayedArea, months, DateTimeOffset.UtcNow, matched, unlinked);
         Console.Error.WriteLine($"Fetching commit counts for {matched.Count} PRs...");
         var inventory = new List<PrDetail>();
+        var includeDevelopers = ctx.Args.Has("--developers");
+        var developerInputs = new List<DeveloperMetrics.Input>();
         var commitErrors = 0;
         var stageProgress = StageProgress(Console.Error, !Console.IsErrorRedirected);
         stageProgress("Commit counts", 0, matched.Count);
         for (var i = 0; i < matched.Count; i++)
         {
             var pr = matched[i];
-            int? commitCount;
-            try { commitCount = (await ctx.Client.GetPullRequestCommitsAsync(pr)).Count; }
-            catch (AdoException) { commitCount = null; commitErrors++; }
-            inventory.Add(Detail(pr, commitCount, report.GeneratedAt));
+            List<Commit>? commits = null;
+            try { commits = await ctx.Client.GetPullRequestCommitsAsync(pr); }
+            catch (AdoException) { commitErrors++; }
+            inventory.Add(Detail(pr, commits?.Count, report.GeneratedAt));
+            if (includeDevelopers)
+                developerInputs.Add(new DeveloperMetrics.Input(pr, commits, null));
             stageProgress("Commit counts", i + 1, matched.Count);
         }
         if (commitErrors > 0)
             Console.Error.WriteLine($"Warning: commit counts unavailable for {commitErrors} PRs.");
         report = WithPullRequests(report, inventory);
+        if (includeDevelopers)
+        {
+            stageProgress("PR discussions", 0, developerInputs.Count);
+            for (var i = 0; i < developerInputs.Count; i++)
+            {
+                var input = developerInputs[i];
+                try
+                {
+                    developerInputs[i] = input with { Threads = await ctx.Client.GetPullRequestThreadsAsync(input.Pr) };
+                }
+                catch (AdoException) { /* Report missing data explicitly rather than treating it as zero. */ }
+                stageProgress("PR discussions", i + 1, developerInputs.Count);
+            }
+            report = report with { Developers = DeveloperMetrics.Aggregate(report, developerInputs) };
+        }
         if (scope == "area")
         {
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");

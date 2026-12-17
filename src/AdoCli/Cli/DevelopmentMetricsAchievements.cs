@@ -14,7 +14,7 @@ public static partial class DevelopmentMetrics
         IReadOnlyList<string> WorkItemTypes, int ScopedItems, int UnavailableItems, bool QueryComplete)
     {
         public bool Complete => QueryComplete && UnavailableItems == 0;
-        public string Scope => "Current Area Path and descendants; all visible work item types and states";
+        public string Scope { get; init; } = "Current Area Path and descendants; all visible work item types and states";
         public string DateField => "System.CreatedDate (UTC)";
     }
 
@@ -102,10 +102,15 @@ public static partial class DevelopmentMetrics
 
     public static string YearlyAchievementsHtml(AnnualAchievements achievements)
     {
-        var sb = new StringBuilder("<h2>Yearly achievements</h2><p class=\"muted\">Work items created per UTC calendar year, across all available history independently of the PR month filter. Counts use current Area Path membership and current work item type, including all states. Test cases outside the area are excluded here, even if linked from an in-area story. Deleted or inaccessible work items may not be visible. Creation counts are not delivery or test execution counts.</p>");
+        var repository = achievements.Scope == RepositoryAchievementScope;
+        var sb = new StringBuilder("<h2>Yearly achievements</h2><p class=\"muted\">Work items created per UTC calendar year, across all available history independently of the PR month filter. ");
+        sb.Append(repository
+            ? "Counts use unique work items directly linked to any available repository PR, with current work item type and all states. Test cases linked only through a story are included in coverage, not annual creation counts. Work items without a repository PR link cannot be attributed here. "
+            : "Counts use current Area Path membership and current work item type, including all states. Test cases outside the area are excluded here, even if linked from an in-area story. ");
+        sb.Append("Deleted or inaccessible work items may not be visible. Creation counts are not delivery or test execution counts.</p>");
         if (!achievements.Complete)
             sb.Append("<p class=\"insight\"><strong>Incomplete data: observed counts are lower bounds.</strong> ")
-                .Append(achievements.QueryComplete ? "" : "The area query did not complete. ")
+                .Append(achievements.QueryComplete ? "" : repository ? "Some repository PR link sources were unavailable. " : "The area query did not complete. ")
                 .Append(achievements.UnavailableItems).Append(" of ").Append(achievements.ScopedItems)
                 .Append(" discovered work items could not be counted (unavailable, invalid date or missing type).</p>");
         sb.Append("<div class=\"scroll\"><table aria-label=\"Yearly work item creation\"><thead><tr><th scope=\"col\">Year (UTC)</th><th scope=\"col\">Work items created (total)</th>");

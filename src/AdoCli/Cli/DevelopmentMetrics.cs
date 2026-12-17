@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json;
 using AdoCli.Api;
 
-/// <summary>Area-scoped PR metrics, based only on explicitly linked work items.</summary>
+/// <summary>Area- or repository-scoped development metrics, with explicit work item attribution.</summary>
 public static partial class DevelopmentMetrics
 {
     /// <summary>One UTC calendar month; <see cref="Partial"/> marks the month that contains the report time.</summary>
@@ -44,6 +44,8 @@ public static partial class DevelopmentMetrics
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public AnnualAchievements? YearlyAchievements { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public RepositoryWorkItemScope? RepositoryWorkItems { get; init; }
     }
 
     public static Report Aggregate(string project, string area, int months, DateTimeOffset generatedAt,
@@ -115,6 +117,13 @@ public static partial class DevelopmentMetrics
         {
             Everyone = true, Area = area, States = ["any"], Types = ["Test Case"]
         })).ToHashSet();
+        return await CollectScopedTestMetricsAsync(client, project, storyIds, areaCaseIds, "area", progress, stageProgress);
+    }
+
+    private static async Task<TestMetrics> CollectScopedTestMetricsAsync(AdoClient client, string project,
+        IReadOnlyList<int> storyIds, IReadOnlyCollection<int> directCaseIds, string scopeLabel,
+        Action<string>? progress, Action<string, int, int>? stageProgress)
+    {
         var linkedCaseIds = new HashSet<int>();
         var uncovered = 0;
         var missingCriteria = 0;
@@ -137,12 +146,12 @@ public static partial class DevelopmentMetrics
             linkedCaseIds.UnionWith(linked);
             stageProgress?.Invoke("Story links", ++storiesChecked, storyIds.Count);
         }
-        var testIds = areaCaseIds.Union(linkedCaseIds).ToHashSet();
-        progress?.Invoke($"Found {storyIds.Count} user stories, {areaCaseIds.Count} test cases inside area, " +
+        var testIds = directCaseIds.Union(linkedCaseIds).ToHashSet();
+        progress?.Invoke($"Found {storyIds.Count} user stories, {directCaseIds.Count} test cases directly in {scopeLabel} scope, " +
             $"{linkedCaseIds.Count} test cases linked from stories (including other areas), " +
             $"{uncovered} stories without Tested By links, {missingCriteria} without acceptance criteria " +
             $"({missingBoth.Count} missing both).");
-        var plans = await client.GetTestPlansAsync(project);
+        var plans = testIds.Count == 0 && scopeLabel == "repository" ? new List<TestPlan>() : await client.GetTestPlansAsync(project);
         var matchingPlans = 0;
         var assignedCases = new HashSet<int>();
         var plansChecked = 0;
@@ -163,7 +172,7 @@ public static partial class DevelopmentMetrics
             if (hasCases) matchingPlans++;
             stageProgress?.Invoke("Test plans", ++plansChecked, plans.Count);
         }
-        progress?.Invoke($"Checked {plans.Count} plans; {matchingPlans} include test cases from the area.");
+        progress?.Invoke($"Checked {plans.Count} plans; {matchingPlans} include test cases from the {scopeLabel} scope.");
         return new(storyIds.Count, uncovered, storyIds.Count - uncovered,
             testIds.Count, matchingPlans, testIds.Count - assignedCases.Count,
             storyIds.Count - missingCriteria, missingCriteria, missingBoth.Count, missingBoth, storyInventory.OrderBy(story => story.Id).ToArray());
@@ -305,7 +314,7 @@ public static partial class DevelopmentMetrics
             </style></head><body><main>
             """);
         sb.Append("<p class=\"muted\">Azure DevOps · Development performance</p><h1>Development metrics</h1><p>")
-            .Append(E(report.Project)).Append(" · Area: ").Append(E(report.Area))
+            .Append(E(report.Project)).Append(report.RepositoryWorkItems is null ? " · Area: " : " · ").Append(E(report.Area))
             .Append("</p><p class=\"muted\">Generated (UTC): ")
             .Append(report.GeneratedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
             .Append(" · Last ").Append(report.Months).Append(" calendar months (current month may be incomplete)</p>");
@@ -321,7 +330,7 @@ public static partial class DevelopmentMetrics
             ("Merged PRs", report.Merged.ToString(CultureInfo.InvariantCulture), Percent(report.Merged, report.Closed) + " of closed PRs"),
             ("Abandoned PRs", report.Abandoned.ToString(CultureInfo.InvariantCulture), Percent(report.Abandoned, report.Closed) + " of closed PRs"),
             ("Open at period end", report.OpenAtEnd.ToString(CultureInfo.InvariantCulture), (report.Opened - report.Closed).ToString("+0;-0;0", CultureInfo.InvariantCulture) + " since period start"),
-            ("PRs in selected area", report.MatchedPullRequests.ToString(CultureInfo.InvariantCulture), ""),
+            (report.RepositoryWorkItems is null ? "PRs in selected area" : "PRs in selected repository", report.MatchedPullRequests.ToString(CultureInfo.InvariantCulture), ""),
             ("Commits", report.Commits.ToString(CultureInfo.InvariantCulture), ""),
             ("Avg commits/PR", V(report.AverageCommitsPerPr), "")
         })
@@ -339,9 +348,26 @@ public static partial class DevelopmentMetrics
             sb.Append("Average closure time is ").Append(V(mean / report.MedianDays.Value))
                 .Append("× the median, so a few long-running PRs are pulling it up; sort the pull request table by Days open to find them.");
         sb.Append("</p>");
+        if (report.RepositoryWorkItems is { } repoScope)
+        {
+            sb.Append("<h2>Repository work item scope</h2><p class=\"muted\">")
+                .Append(repoScope.ScannedPullRequests).Append(" historical PRs inspected; ")
+                .Append(repoScope.PullRequestsWithoutLinks).Append(" with no work item links; ")
+                .Append(repoScope.UnavailableLinkSources).Append(" link sources unavailable; ")
+                .Append(repoScope.ScopedItems).Append(" unique directly linked work items; ")
+                .Append(repoScope.UnavailableItemTypes).Append(" item types unavailable.</p>");
+            if (!repoScope.CoverageAvailable)
+                sb.Append("<p class=\"insight\"><strong>Tests &amp; coverage unavailable:</strong> story or test plan data could not be retrieved. PR metrics and observed annual counts are still available.</p>");
+            else if (!repoScope.CoverageComplete)
+                sb.Append("<p class=\"insight\"><strong>Incomplete repository coverage scope:</strong> coverage ratios describe only observed items and may not represent the repository as a whole.</p>");
+        }
         if (report.Tests is { } tests)
         {
-            sb.Append("<h2>Tests &amp; coverage</h2><p class=\"muted\">Area Path snapshot at report generation time; test links and plan assignments are not limited to the PR date range.</p>");
+            sb.Append("<h2>Tests &amp; coverage</h2><p class=\"muted\">")
+                .Append(report.RepositoryWorkItems is null
+                    ? "Area Path snapshot at report generation time; test links and plan assignments are not limited to the PR date range."
+                    : "Current snapshot of stories and test cases linked to repository PRs across all available history, plus Tested By links from those stories. Test plan assignments are checked in the selected project only. This snapshot is independent of the PR date range.")
+                .Append("</p>");
             void Coverage(string label, int covered, int total, string detail)
             {
                 var ratio = Ratio(covered, total);
@@ -407,14 +433,18 @@ public static partial class DevelopmentMetrics
                 .Append(m.Closed * 100 / max).Append("%\"></div></div></td></tr>");
         }
         sb.Append("</tbody></table></div>").Append(InteractiveChart(report)).Append("<h2>Scope and definitions</h2><p class=\"muted\">")
-            .Append("A PR belongs to the selected Area Path only if it is linked to at least one work item in that area or a child area. ")
+            .Append(report.RepositoryWorkItems is null
+                ? "A PR belongs to the selected Area Path only if it is linked to at least one work item in that area or a child area. "
+                : "All PRs in the selected repository qualify, including PRs without linked work items. Annual work item counts use explicit links from all available repository PRs, not Area Path or the selected PR month window. ")
             .Append("Unlinked PRs among the date-range candidates: ").Append(report.UnlinkedPullRequests).Append(". ")
             .Append("Opened and closed are separate monthly event counts, not a cohort conversion rate. ")
             .Append("Closed / opened compares those two counts; above 100% means more PRs were closed than opened. ")
             .Append("The month containing the report time is still in progress and is marked partial. ")
             .Append("Days open is closure minus creation, or the time open so far for PRs still open. ")
             .Append("Closed includes completed and abandoned PRs; average duration uses closure minus creation time and excludes records without valid dates. ")
-            .Append("Missing or unlinked work items can cause undercounting. Times are UTC.</p>");
+            .Append(report.RepositoryWorkItems is null
+                ? "Missing or unlinked work items can cause undercounting. Times are UTC.</p>"
+                : "Missing work item links can cause undercounting of work item achievements, not repository PR counts. Times are UTC.</p>");
         sb.Append(PrInventoryHtml(report));
         sb.Append("</main></body></html>");
         return sb.ToString();
@@ -828,6 +858,7 @@ public static partial class DevelopmentMetrics
             throw AdoException.Usage("--scope must be area or repository");
         Console.Error.WriteLine($"Metrics: project={project}, scope={scope}, months={months}");
         List<PullRequest> matched;
+        List<PullRequest>? repositoryHistory = null;
         int unlinked;
         string displayedArea = area ?? "";
         if (scope == "repository")
@@ -837,6 +868,7 @@ public static partial class DevelopmentMetrics
                 throw AdoException.Usage("--scope repository requires --repo <name> or a detected git repository");
             Console.Error.WriteLine($"Fetching pull requests from repository {repo}...");
             var all = await ctx.Client.GetPullRequestsAsync(project, repo, "all", null);
+            repositoryHistory = all;
             Console.Error.WriteLine($"Fetched {all.Count} pull requests.");
             var cutoff = new DateTimeOffset(DateTimeOffset.UtcNow.Year, DateTimeOffset.UtcNow.Month,
                 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1 - months);
@@ -913,6 +945,12 @@ public static partial class DevelopmentMetrics
             Console.Error.WriteLine("Collecting area test coverage metrics...");
             report = report with { Tests = await CollectTestMetricsAsync(ctx.Client, project, selectedAreaForTests,
                 message => Console.Error.WriteLine(message), stageProgress) };
+        }
+        else if (repositoryHistory is not null)
+        {
+            Console.Error.WriteLine("Collecting work items linked to repository PRs across all available history...");
+            report = await CollectRepositoryMetricsAsync(ctx.Client, report, repositoryHistory, matched,
+                message => Console.Error.WriteLine(message), stageProgress);
         }
         Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} report...");
         return WriteOutput(ctx, format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report));

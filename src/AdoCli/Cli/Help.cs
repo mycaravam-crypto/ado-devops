@@ -300,7 +300,9 @@ public static class Help
         or its descendants. Unlinked PRs are excluded. Closed includes abandoned PRs.
         Use --scope repository to include all PRs in a named repository without Area Path filtering.
         Overall repository reports count work items linked to all available repository PRs, independently of --months.
-        Current test coverage also includes Tested By links from those stories; plan assignment uses the selected project.\n        Progress messages are written to stderr (safe for JSON/HTML on stdout).\n        Monthly counts and elapsed closure time use UTC dates.
+        Current test coverage also includes Tested By links from those stories; plan assignment uses the selected project.
+        Progress messages are written to stderr (safe for JSON/HTML on stdout).
+        Monthly counts and elapsed closure time use UTC dates.
 
         --developers generates a standalone contributor dashboard (HTML or JSON), skipping test coverage.
         Work item history is included; optional comma-separated filters:

@@ -200,7 +200,7 @@ public sealed class AdoClient
             where.Add("[System.TeamProject] = @project");
         return "SELECT [System.Id] FROM WorkItems"
             + (where.Count > 0 ? " WHERE " + string.Join(" AND ", where) : "")
-            + " ORDER BY [System.ChangedDate] DESC";
+            + (filter.OrderById ? " ORDER BY [System.Id] ASC" : " ORDER BY [System.ChangedDate] DESC");
     }
 
     // Enough to name a work item: what callers get unless they ask for more.

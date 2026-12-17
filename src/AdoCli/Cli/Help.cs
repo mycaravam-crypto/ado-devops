@@ -18,7 +18,7 @@ public static class Help
           commit    context
           workitem  list, show, create, edit, template
           testplan  list, show, export, import, coverage, progress, report, trace-export
-          metrics   monthly PR throughput and duration dashboard by Area Path
+          metrics   PR throughput, coverage and annual work item dashboard by Area Path
           build     list, show, run
           wiki      list, page list, page show, page create, page edit
 

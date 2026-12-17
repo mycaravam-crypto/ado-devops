@@ -120,6 +120,8 @@ public sealed record WorkItemFilter
     public string? Contains { get; init; }
     /// <summary>A WIQL condition of its own, ANDed with the rest.</summary>
     public string? Wiql { get; init; }
+    /// <summary>Stable ascending ID order for keyset pagination.</summary>
+    public bool OrderById { get; init; }
 }
 
 public sealed record DefinitionRef(int Id, string Name);

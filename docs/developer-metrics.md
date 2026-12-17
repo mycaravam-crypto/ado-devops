@@ -7,7 +7,13 @@ Use the standalone interactive developer dashboard or dedicated JSON output:
 
 The dashboard follows the existing Area Path/repository PR scope and UTC calendar months. It skips test coverage, story readiness and test plan collection. 
 
-Select a comparison month, focus KPI and any number of developers. The bar or donut chart compares that month; the line chart and heatmap span all report months using the same KPI and developer selection. Duration is bar-only because it is not additive. The latest completed month is selected initially (or the only available month). The current month is marked partial. Selected median is the median of selected developer-month values, not a pooled PR median. JSON uses `ado.developer-metrics/v1` and contains scope, timeline and the `developers` summary; it does not contain general report metrics or PR inventory.
+Select a comparison month or calendar year, focus KPI and any number of developers. The bar or donut chart compares the selected period. In year mode, the monthly line chart and heatmap show only months from that year; in month mode they span the entire reporting window. The latest completed month is selected initially (or the only available month).
+
+Annual counts sum observed events, peer PR counts deduplicate across months, and annual median duration is calculated from original merged PR durations, not monthly medians. A year is partial if fewer than 12 of its months are included or its last month is still in progress. Use `--months 24` or `--months 36` to include additional calendar years.
+
+Duration is bar-only because it is not additive. The current month is marked partial. Selected median is the median of selected developer-period values, not a pooled PR median.
+
+JSON uses `ado.developer-metrics/v1` and contains scope, timeline and the `developers` summary: monthly `rows` and annual `yearRows`, where the existing `month` field holds YYYY for annual rows. It does not contain general report metrics or PR inventory.
 
 | KPI | Event and attribution |
 | --- | --- |

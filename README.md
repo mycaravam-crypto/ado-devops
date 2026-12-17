@@ -24,6 +24,16 @@ dotnet publish src/AdoCli -c Release -r win-x64 --self-contained false -p:Publis
 ```
 
 `--self-contained true` gives a larger binary that runs without .NET installed. To update, pull and publish again.
+For a reproducible global .NET tool update (Git Bash, Linux, macOS, WSL), run from your clone:
+
+```bash
+git pull --ff-only origin main
+bash scripts/update.sh
+hash -r
+ado --version
+```
+
+The script verifies the release tag, build, tests, package version and installed executable.
 Step by step for bash and PowerShell: [docs/install.md](docs/install.md).
 
 Then log in with a personal access token (scopes: Code read & write, Work items read & write, Build read & execute,

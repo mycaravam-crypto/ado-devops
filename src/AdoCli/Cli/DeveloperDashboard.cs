@@ -46,14 +46,20 @@ public static partial class DeveloperMetrics
             <option value="abandoned">PRs abandoned</option><option value="commits" selected>Commits</option>
             <option value="comments">Comments</option><option value="peerComments">Peer comments</option>
             <option value="peerPrs">Peer PRs discussed</option><option value="medianMergeDays">Median merge days</option></select></label>
-            <label class="control">Comparison month (UTC)<select id="dev-month">
+            <label class="control">Comparison period (UTC)<select id="dev-month"><optgroup label="Calendar years">
             """);
+        var years = Years(report.Timeline);
+        foreach (var year in years.Reverse())
+            sb.Append("<option value=\"").Append(E(year.Year)).Append("\">").Append(E(year.Year))
+                .Append(" (").Append(E(year.Describe())).Append(')')
+                .Append("</option>");
+        sb.Append("</optgroup><optgroup label=\"Calendar months\">");
         var defaultMonth = report.Timeline.LastOrDefault(m => !m.Partial)?.Month ?? report.Timeline.LastOrDefault()?.Month;
         foreach (var month in report.Timeline.Reverse())
             sb.Append("<option value=\"").Append(E(month.Month)).Append('"').Append(month.Month == defaultMonth ? " selected" : "")
                 .Append('>').Append(E(month.Month)).Append(month.Partial ? " (partial)" : "").Append("</option>");
         sb.Append("""
-            </select></label>
+            </optgroup></select></label>
             <fieldset><legend>Developers</legend><div class="actions">
             <button type="button" id="dev-all">Select all</button><button type="button" id="dev-none">Clear</button></div>
             <label class="control">Find developer<input id="dev-search" type="search" placeholder="Filter names"></label>
@@ -68,7 +74,7 @@ public static partial class DeveloperMetrics
             <p class="muted">Selection applies to every chart and table. Search only hides names in this selector; it does not change selection.</p>
             </aside><div class="stack" id="developer-metrics">
             <section class="panel" aria-labelledby="dev-overview-title"><div class="heading"><div>
-            <h2 id="dev-overview-title">Selected month</h2><p id="dev-context" class="muted" aria-live="polite"></p></div></div>
+            <h2 id="dev-overview-title">Selected period</h2><p id="dev-context" class="muted" aria-live="polite"></p></div></div>
             <div class="cards" id="dev-cards"></div><p id="dev-coverage-note" class="muted warning"></p></section>
             <section class="panel" aria-labelledby="dev-compare-title"><div class="heading"><div>
             <h2 id="dev-compare-title">Developer comparison</h2><p id="dev-compare-subtitle" class="muted"></p></div>
@@ -76,13 +82,13 @@ public static partial class DeveloperMetrics
             <button id="dev-donut" type="button" aria-pressed="false">Donut</button></div></div>
             <div id="dev-comparison"></div><p class="muted" id="dev-compare-note"></p></section>
             <section class="panel"><div class="heading"><div><h2>Monthly KPI development</h2>
-            <p class="muted">Full reporting period · selected developers · missing durations are gaps · * partial month</p></div></div>
+            <p class="muted">Monthly breakdown · selected year or full reporting window in month mode · missing durations are gaps · * partial month</p></div></div>
             <div class="scroll" id="dev-trend"></div><div class="trend-key" id="dev-trend-key"></div></section>
             <section class="panel"><h2>Monthly activity heatmap</h2>
             <p class="muted">Darker cells indicate higher observed values, not better performance. Exact values are shown; * partial month.</p>
             <div class="scroll" id="dev-heat"></div></section>
             <section class="panel"><div class="heading"><div><h2>Detailed comparison</h2>
-            <p class="muted">Selected month and developers · all KPIs · sorted by focus KPI</p></div>
+            <p class="muted">Selected period and developers · all KPIs · sorted by focus KPI</p></div>
             <label class="control">Order<select id="dev-order"><option value="desc">Highest first</option><option value="asc">Lowest first</option></select></label></div>
             <div class="scroll"><table id="dev-table"><thead><tr><th>Contributor</th><th>Opened</th><th>Merged</th><th>Abandoned</th>
             <th>Commits</th><th>Comments</th><th>Peer comments</th><th>Peer PRs</th><th>Median merge days</th><th>vs. selected median</th>
@@ -97,7 +103,7 @@ public static partial class DeveloperMetrics
         sb.Append("""
             </div><p class="muted">Observed PR-scoped activity, not a productivity or quality rating. Zero means no observed events, not no work. The observed contributor set is not a team roster. Missing sources make counts lower bounds. Direct pushes and activity on PRs outside the existing scope are not captured. Partial months are not comparable to completed months without context.</p>
             <details><summary>KPI definitions and interpretation</summary>
-            <p>Opened PRs are attributed to the original author at creation; merged and abandoned PRs at closure. Commits are unique per repository/SHA by Git author date. Comments are nondeleted text comments by publication date; peer comments exclude the PR author and peer PRs count distinct other-author PRs per month. Median merge duration uses valid creation-to-completion intervals of merged PRs. Selected median is the median of selected developers' monthly KPI values, not a team-wide or pooled PR median. Duration has no meaningful contribution share.</p>
+            <p>Opened PRs are attributed to the original author at creation; merged and abandoned PRs at closure. Commits are unique per repository/SHA by Git author date. Comments are nondeleted text comments by publication date; peer comments exclude the PR author and peer PRs count distinct other-author PRs per selected period, deduplicated across months for annual comparisons. Median merge duration uses valid creation-to-completion intervals of merged PRs across the selected period, not an average of monthly medians. Selected median is the median of selected developers' period KPI values, not a team-wide or pooled PR median. Duration has no meaningful contribution share.</p>
             <p>Git identities are joined only on an unambiguous exact ADO unique name/email match. Unverified identities may be ambiguous. Bots posting normal text may remain. No capacity, leave, task complexity or non-PR work is represented. Restrict access to named reports.</p></details></section>
             </div></div><noscript><section class="panel footer"><h2>Developer-month data (JavaScript disabled)</h2><p>Interactive charts require JavaScript. All observed monthly rows are listed below.</p><div class="scroll"><table><thead><tr><th>Developer</th><th>Month</th><th>Opened</th><th>Merged</th><th>Abandoned</th><th>Commits</th><th>Comments</th><th>Peer comments</th><th>Peer PRs</th><th>Median merge days</th></tr></thead><tbody>
             """);
@@ -107,7 +113,7 @@ public static partial class DeveloperMetrics
                 .Append("</td><td>").Append(row.Commits).Append("</td><td>").Append(row.Comments).Append("</td><td>").Append(row.PeerComments)
                 .Append("</td><td>").Append(row.PeerPrs).Append("</td><td>").Append(V(row.MedianMergeDays)).Append("</td></tr>");
         // Default System.Text.Json escaping protects the raw-text script element against closing tags.
-        var payload = JsonSerializer.Serialize(new { people, timeline = report.Timeline, rows = report.Developers.Rows,
+        var payload = JsonSerializer.Serialize(new { people, timeline = report.Timeline, years = years.Select(y => new { y.Year, y.Partial, y.FirstMonth, y.LastMonth, Description = y.Describe() }), rows = report.Developers.Rows, yearRows = report.Developers.YearRows,
             commitMissing = report.Developers.CommitSourcesUnavailable, discussionMissing = report.Developers.DiscussionSourcesUnavailable },
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         sb.Append("</tbody></table></div></section></noscript></main><script type=\"application/json\" id=\"dev-data\">")
@@ -125,9 +131,11 @@ public static partial class DeveloperMetrics
           const color = i => palette[i % palette.length];
           const boxes = Array.from($('dev-people').querySelectorAll('input[type=checkbox]'));
           boxes.forEach((b,i) => b.parentElement.querySelector('.dot').style.background = color(i));
-          const months = data.timeline;
+          const allMonths = data.timeline;
+          const years = data.years;
+          let months = allMonths;
           const byPerson = new Map(data.people.map((n,i) => [n,{i,months:new Map()}]));
-          data.rows.forEach(r => byPerson.get(r.developer).months.set(r.month,r));
+          [...data.rows,...data.yearRows].forEach(r => byPerson.get(r.developer).months.set(r.month,r));
           const keys = ['opened','merged','abandoned','commits','comments','peerComments','peerPrs','medianMergeDays'];
           const metric = $('dev-metric'), month = $('dev-month'), order = $('dev-order');
           let chart = 'bar';
@@ -148,22 +156,24 @@ public static partial class DeveloperMetrics
             $('dev-donut').setAttribute('aria-pressed',String(chart==='donut'));
             $('dev-donut').disabled=duration;
             $('dev-selection').textContent=names.length+' of '+data.people.length+' contributors selected';
-            const current=months.find(m=>m.month===month.value);
+            const year=years.find(y=>y.year===month.value);
+            months=year?allMonths.filter(m=>m.month.startsWith(year.year+'-')):allMonths;
+            const current=year?{month:year.year,partial:year.partial}:allMonths.find(m=>m.month===month.value);
             const rows=names.map(name=>({name,i:byPerson.get(name).i,row:byPerson.get(name).months.get(month.value),v:get(name,month.value,key)}));
             rows.sort((a,b)=>a.v==null||b.v==null?(a.v==null&&b.v==null?a.name.localeCompare(b.name):a.v==null?1:-1):
               (order.value==='asc'?a.v-b.v:b.v-a.v)||a.name.localeCompare(b.name));
             const vals=rows.map(r=>r.v).filter(v=>v!=null), total=vals.reduce((s,v)=>s+v,0), med=median(vals), max=Math.max(0,...vals)||1;
-            $('dev-context').textContent=(current?current.month+(current.partial?' · partial month':' · completed month'):'No reporting month')+' · '+title();
+            $('dev-context').textContent=(year?year.year+' · '+year.description+' · '+year.firstMonth+' to '+year.lastMonth:current?current.month+(current.partial?' · partial month':' · completed month'):'No reporting period')+' · '+title();
             const cards=$('dev-cards');cards.replaceChildren(card('Selected contributors',names.length),
               card(duration?'Contributors with duration':'Selected total',duration?vals.length:vals.length?fmt(total):'n/a'),
               card(duration?'Mean of developer medians':'Mean per contributor',vals.length?fmt(total/vals.length):'n/a'),
               card('Selected contributor median',fmt(med)));
             const incomplete=(key==='commits'&&data.commitMissing>0)||(['comments','peerComments','peerPrs'].includes(key)&&data.discussionMissing>0);
-            $('dev-coverage-note').textContent=(current?.partial?'Partial month. ':'')+(incomplete?'Some API sources were unavailable; counts are observed lower bounds. ':'')+'Contribution counts are not productivity scores.';
-            $('dev-compare-subtitle').textContent=title()+' · '+(current?.month??'No month');
+            $('dev-coverage-note').textContent=(current?.partial?(year?'Partial year; only the available reporting months are included. ':'Partial month. '):'')+(incomplete?'Some API sources were unavailable; counts are observed lower bounds. ':'')+'Contribution counts are not productivity scores.';
+            $('dev-compare-subtitle').textContent=title()+' · '+(current?.month??'No period');
             const host=$('dev-comparison');host.replaceChildren();
             if(!names.length)empty(host,'Select at least one contributor.');
-            else if(!vals.length)empty(host,'No observed values for this metric and month.');
+            else if(!vals.length)empty(host,'No observed values for this metric and period.');
             else if(chart==='donut'&&total===0)empty(host,'No contribution share: all observed counts are zero.');
             else if(chart==='bar'){
               const bars=el('div','bars');

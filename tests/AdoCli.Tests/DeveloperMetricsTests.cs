@@ -73,6 +73,15 @@ public sealed class DeveloperMetricsTests
         Assert.Contains("<option value=\"&lt;script&gt;bad&lt;/script&gt; (unverified identity)\">", html);
         Assert.Empty(DeveloperMetrics.Aggregate(Report(), []).Rows);
     }
+
+    [Fact]
+    public void PullRequestWithoutCreatorIsCountedAsUnattributed()
+    {
+        var a = Pr(1) with { CreatedBy = null! };
+        var result = DeveloperMetrics.Aggregate(Report(Pr(2)), [new(a, [], [])]);
+        Assert.Empty(result.Rows);
+        Assert.Equal(2, result.UnattributedEvents);
+    }
 }
 
 [Collection("Console output tests")]

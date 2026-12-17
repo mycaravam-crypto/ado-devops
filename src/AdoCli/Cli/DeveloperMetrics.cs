@@ -43,11 +43,11 @@ public static class DeveloperMetrics
         }
 
         // Match Git email only against an unambiguous exact ADO unique name.
-        var identities = inputs.Select(x => x.Pr.CreatedBy)
+        var identities = inputs.Select(x => (IdentityRef?)x.Pr.CreatedBy)
             .Concat(inputs.SelectMany(x => x.Threads ?? [])
                 .Where(t => !t.IsDeleted).SelectMany(t => t.Comments ?? [])
                 .Where(c => !c.IsDeleted && string.Equals(c.CommentType, "text", StringComparison.OrdinalIgnoreCase))
-                .Select(c => c.Author).OfType<IdentityRef>()).ToArray();
+                .Select(c => c.Author)).OfType<IdentityRef>().ToArray();
         foreach (var identity in identities)
         {
             var key = IdentityKey(identity);
@@ -98,14 +98,15 @@ public static class DeveloperMetrics
         foreach (var input in inputs)
         {
             var pr = input.Pr;
+            // CreatedBy is non-nullable in the model, but JSON deserialization does not enforce it.
             var author = Canonical(pr.CreatedBy);
             bool authorUnverified = author.StartsWith("unverified-", StringComparison.Ordinal);
-            if (Event(author, pr.CreatedBy.DisplayName, pr.CreationDate, authorUnverified) is { } opened)
+            if (Event(author, pr.CreatedBy?.DisplayName, pr.CreationDate, authorUnverified) is { } opened)
                 opened.Opened++;
             if (pr.Status.Equals("completed", StringComparison.OrdinalIgnoreCase) ||
                 pr.Status.Equals("abandoned", StringComparison.OrdinalIgnoreCase))
             {
-                if (Event(author, pr.CreatedBy.DisplayName, pr.ClosedDate, authorUnverified) is { } closed)
+                if (Event(author, pr.CreatedBy?.DisplayName, pr.ClosedDate, authorUnverified) is { } closed)
                 {
                     if (pr.Status.Equals("completed", StringComparison.OrdinalIgnoreCase))
                     {

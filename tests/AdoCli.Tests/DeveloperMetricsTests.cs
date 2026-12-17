@@ -354,8 +354,8 @@ public sealed class DeveloperMetricsCommandTests
     {
         const string Repo = """{"id":"22222222-2222-2222-2222-222222222222","name":"backend","project":{"name":"Platform"}}""";
         var created = DateTimeOffset.UtcNow.AddHours(-2).ToString("O");
-        var handler = new RoutingHandler(url => url.Contains("/commits") ? StubHandler.Json("""{"value":[]}""") :
-            StubHandler.Json($$"""{"value":[{"pullRequestId":1,"title":"T","status":"active","createdBy":{"displayName":"A"},"repository":{{Repo}},"sourceRefName":"refs/heads/f","targetRefName":"refs/heads/main","creationDate":"{{created}}"}]}"""));
+        var handler = new RoutingHandler(url => url.Contains("/commits") || url.Contains("/workitems") ? StubHandler.Json("""{"value":[]}""") :
+            StubHandler.Json($"""{"value":[{"pullRequestId":1,"title":"T","status":"active","createdBy":{"displayName":"A"},"repository":{{Repo}},"sourceRefName":"refs/heads/f","targetRefName":"refs/heads/main","creationDate":"{{created}}"}]}"""));
         var ctx = new Context(Args.Parse(["metrics", "--scope", "repository", "--repo", "backend", "--project", "Platform", "--format", "json"]),
             new Config(), new AdoClient("https://tfs", "pat", handler: handler));
         var original = Console.Out;
@@ -363,6 +363,10 @@ public sealed class DeveloperMetricsCommandTests
         try { Console.SetOut(writer); Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx)); }
         finally { Console.SetOut(original); }
         Assert.DoesNotContain(handler.Urls, u => u.Contains("/threads"));
-        Assert.Null(System.Text.Json.Nodes.JsonNode.Parse(writer.ToString())!["developers"]);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(writer.ToString())!;
+        Assert.Null(root["developers"]);
+        Assert.NotNull(root["yearlyAchievements"]);
+        Assert.NotNull(root["tests"]);
+        Assert.Equal(1, (int)root["unlinkedPullRequests"]!);
     }
 }

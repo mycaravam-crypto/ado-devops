@@ -18,7 +18,7 @@ public static class Help
           commit    context
           workitem  list, show, create, edit, template
           testplan  list, show, export, import, coverage, progress, report, trace-export
-          metrics   PR throughput, coverage and annual work item dashboard by Area Path
+          metrics   PR throughput, coverage and annual work item dashboard by area or repository
           build     list, show, run
           wiki      list, page list, page show, page create, page edit
 
@@ -290,7 +290,7 @@ public static class Help
         """;
 
     const string Metrics = """
-        ado metrics - development KPIs for an Azure DevOps Area Path
+        ado metrics - development KPIs for an Azure DevOps Area Path or repository
 
         Usage:
           ado metrics --area <path> [--months 12] [--developers] [--format html|json] [--output file]
@@ -298,7 +298,9 @@ public static class Help
 
         PRs are attributed only through linked work items in the selected Area Path
         or its descendants. Unlinked PRs are excluded. Closed includes abandoned PRs.
-        Use --scope repository to include all PRs in a named repository without Area Path filtering.\n        Progress messages are written to stderr (safe for JSON/HTML on stdout).\n        Monthly counts and elapsed closure time use UTC dates.
+        Use --scope repository to include all PRs in a named repository without Area Path filtering.
+        Overall repository reports count work items linked to all available repository PRs, independently of --months.
+        Current test coverage also includes Tested By links from those stories; plan assignment uses the selected project.\n        Progress messages are written to stderr (safe for JSON/HTML on stdout).\n        Monthly counts and elapsed closure time use UTC dates.
 
         --developers generates a standalone contributor dashboard (HTML or JSON), skipping test coverage.
         Work item history is included; optional comma-separated filters:

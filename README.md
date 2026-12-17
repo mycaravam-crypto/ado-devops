@@ -130,21 +130,26 @@ enforces that layering on every PR. Code layout and versioning: [docs/developmen
 bump: `release:patch` (default), `release:minor`, `release:major` or `release:none`. Scope and non-goals:
 [PLAN.md](PLAN.md).
 
-### Development metrics by Area Path
+### Development metrics by Area Path or repository
 
 ```bash
 ado metrics --area "Product\\ALPHA" --months 12 --format html --output metrics.html
 ado metrics --area "Product\\ALPHA" --months 6 --format json --output metrics.json
+ado metrics --scope repository --repo backend --months 36 --format html --output repository-metrics.html
 ```
 
 Generates a read-only monthly dashboard with PRs opened and closed, average and median time from creation to closure, completed/abandoned PR counts, open PRs at the period boundary, and an interactive offline monthly chart (opened, closed, average duration). PRs are attributed to an Area Path **only via explicitly linked Azure DevOps work items** in that area or its children; PRs without such links are not assigned. Closed includes completed and abandoned PRs. All monthly boundaries use UTC. This is PR throughput and elapsed time, not a measure of developer productivity or quality. Some linked work items may be inaccessible and therefore missing from the report.
 
-Area reports also include a current snapshot of user-story test links, test plan assignment and acceptance criteria presence (`Microsoft.VSTS.Common.AcceptanceCriteria`), including stories missing both acceptance criteria and explicit test case links (the HTML lists the first 50 by ID and title; JSON lists them all). Empty or whitespace-only HTML is treated as missing. Embedded images with a source count as content. These indicators measure documentation and traceability, not test execution, code coverage or the semantic quality of acceptance criteria. Repository-only reports do not collect this Area Path snapshot.
+Area reports also include a current snapshot of user-story test links, test plan assignment and acceptance criteria presence (`Microsoft.VSTS.Common.AcceptanceCriteria`), including stories missing both acceptance criteria and explicit test case links (the HTML lists the first 50 by ID and title; JSON lists them all). Empty or whitespace-only HTML is treated as missing. Embedded images with a source count as content. These indicators measure documentation and traceability, not test execution, code coverage or the semantic quality of acceptance criteria. Repository reports use the same indicators with repository-linked work items instead of Area Path membership.
 
-The Area Path report also includes a searchable, sortable test design worklist. Stories with acceptance criteria but no explicit test links are design candidates; the other categories distinguish existing links, missing criteria and missing both. Expand each story to inspect plain-text criteria and source excerpts as candidate verification objectives (not validated test cases). Story and test case links use the configured collection URL; the JSON inventory includes the same data. The report remains read-only and no extra API requests are made. Reports now contain requirements text and internal work item links: distribute them only to authorized recipients.
+Both overall report scopes include a searchable, sortable test design worklist. Stories with acceptance criteria but no explicit test links are design candidates; the other categories distinguish existing links, missing criteria and missing both. Expand each story to inspect plain-text criteria and source excerpts as candidate verification objectives (not validated test cases). Story and test case links use the configured collection URL; the JSON inventory includes the same data. The report remains read-only. Reports now contain requirements text and internal work item links: distribute them only to authorized recipients.
 
 The overall Area Path report includes **Yearly achievements** in HTML and JSON (`yearlyAchievements`). It counts unique work items created per UTC calendar year, with totals and breakdowns by User Story, Test Case, Bug, Task, Feature, Epic and observed custom types. All available years from the earliest observed creation through the current year are included, independently of `--months`. The current year is marked YTD/partial.
 
 Counts reflect current Area Path membership (including descendants), all states and current work item types. Test cases linked from other areas remain in the coverage snapshot but are excluded from annual area creation counts.
 
-Deleted or invisible items cannot be reconstructed. Incomplete queries, unavailable items and invalid dates are disclosed, so observed counts may be lower bounds. Creation is not completion, productivity or test execution. Repository-only and `--developers` reports are unchanged.
+Deleted or invisible items cannot be reconstructed. Incomplete queries, unavailable items and invalid dates are disclosed, so observed counts may be lower bounds. Creation is not completion, productivity or test execution. The `--developers` report retains its separate contribution semantics.
+
+Repository scope includes all PRs in the selected repository, even when they have no work item links. Yearly achievements count unique work items directly linked to all available repository PRs, regardless of `--months`. Unlinked work items and test cases linked only through a story are not counted as repository creations. One work item linked to multiple repositories may appear in each repository report.
+
+Repository coverage and the design worklist use current data for directly linked stories and test cases, plus Tested By links from those stories. Test plan assignment is checked in the selected project only. Missing links, inaccessible item types and unavailable coverage sources are disclosed in HTML and JSON; incomplete coverage ratios describe observed items only.

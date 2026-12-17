@@ -876,7 +876,7 @@ public static partial class DevelopmentMetrics
             var commits = await commitsTask;
             var threads = await threadsTask;
             if (commits is null) commitErrors++;
-            inventory.Add(Detail(pr, commits?.Count, report.GeneratedAt));
+            if (!includeDevelopers) inventory.Add(Detail(pr, commits?.Count, report.GeneratedAt));
             if (includeDevelopers)
             {
                 if (threads is null) threadErrors++;
@@ -888,9 +888,14 @@ public static partial class DevelopmentMetrics
             Console.Error.WriteLine($"Warning: commit counts unavailable for {commitErrors} PRs.");
         if (threadErrors > 0)
             Console.Error.WriteLine($"Warning: discussion threads unavailable for {threadErrors} PRs; comment counts are lower bounds.");
-        report = WithPullRequests(report, inventory);
         if (includeDevelopers)
-            report = report with { Developers = DeveloperMetrics.Aggregate(report, developerInputs) };
+        {
+            var dashboard = DeveloperMetrics.CreateDashboard(report, developerInputs);
+            Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} developer report...");
+            return WriteOutput(ctx, format == "json"
+                ? JsonSerializer.Serialize(dashboard, Json.Options) + "\n" : DeveloperMetrics.DashboardHtml(dashboard));
+        }
+        report = WithPullRequests(report, inventory);
         if (scope == "area")
         {
             var selectedAreaForTests = area ?? throw AdoException.Usage("--area is required for test coverage");
@@ -899,7 +904,11 @@ public static partial class DevelopmentMetrics
                 message => Console.Error.WriteLine(message), stageProgress) };
         }
         Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} report...");
-        var output = format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report);
+        return WriteOutput(ctx, format == "json" ? JsonSerializer.Serialize(report, Json.Options) + "\n" : Html(report));
+    }
+
+    static int WriteOutput(Context ctx, string output)
+    {
         if (ctx.Args.Get("--output") is { } path)
         {
             File.WriteAllText(path, output);

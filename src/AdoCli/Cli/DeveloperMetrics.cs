@@ -6,13 +6,22 @@ using System.Text;
 using AdoCli.Api;
 
 /// <summary>Observed contribution events in the existing report's PR scope, not a productivity score.</summary>
-public static class DeveloperMetrics
+public static partial class DeveloperMetrics
 {
     public sealed record Input(PullRequest Pr, IReadOnlyList<Commit>? Commits, IReadOnlyList<PrThread>? Threads);
     public sealed record Row(string Developer, string Month, bool Partial, int Opened, int Merged,
         int Abandoned, int Commits, int Comments, int PeerComments, int PeerPrs, double? MedianMergeDays);
     public sealed record Summary(IReadOnlyList<Row> Rows, int ScopedPrs, int CommitSourcesUnavailable,
         int DiscussionSourcesUnavailable, int UnattributedEvents, int UnverifiedIdentities);
+    public sealed record Dashboard(string Format, string Project, string Area, DateTimeOffset GeneratedAt,
+        int Months, int UnlinkedPullRequests, IReadOnlyList<Period> Timeline, Summary Developers);
+    public sealed record Period(string Month, bool Partial);
+
+    public static Dashboard CreateDashboard(DevelopmentMetrics.Report report, IEnumerable<Input> source) =>
+        new("ado.developer-metrics/v1", report.Project, report.Area, report.GeneratedAt, report.Months,
+            report.UnlinkedPullRequests, report.Timeline.Select(m => new Period(m.Period, m.Partial)).ToArray(),
+            Aggregate(report, source));
+
     sealed class Bucket
     {
         public int Opened, Merged, Abandoned, Commits, Comments, PeerComments;

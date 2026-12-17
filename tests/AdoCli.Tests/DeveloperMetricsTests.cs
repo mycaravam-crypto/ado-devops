@@ -75,6 +75,37 @@ public sealed class DeveloperMetricsTests
     }
 
     [Fact]
+    public void DashboardHasDedicatedVisualsAndSafeEmbeddedData()
+    {
+        var a = Pr(1) with { CreatedBy = new IdentityRef("</script><script>unsafe</script>") };
+        var dashboard = DeveloperMetrics.CreateDashboard(Report(a), [new(a, [], [])]);
+        var html = DeveloperMetrics.DashboardHtml(dashboard);
+        Assert.Contains("Developer contribution by month", html);
+        Assert.Contains("id=\"dev-people\"", html);
+        Assert.Contains("id=\"dev-comparison\"", html);
+        Assert.Contains("id=\"dev-donut\"", html);
+        Assert.Contains("id=\"dev-trend\"", html);
+        Assert.Contains("id=\"dev-heat\"", html);
+        Assert.Contains("id=\"dev-table\"", html);
+        Assert.Contains("value=\"2026-09\" selected", html);
+        Assert.Contains("&lt;/script&gt;&lt;script&gt;unsafe&lt;/script&gt;", html);
+        Assert.DoesNotContain("</script><script>unsafe</script>", html);
+        Assert.DoesNotContain("Pull requests in scope", html);
+        Assert.DoesNotContain("Tests &amp; coverage", html);
+        Assert.Equal("ado.developer-metrics/v1", dashboard.Format);
+        Assert.Equal(2, dashboard.Timeline.Count);
+    }
+
+    [Fact]
+    public void EmptyDashboardKeepsReportingMonths()
+    {
+        var dashboard = DeveloperMetrics.CreateDashboard(Report(), []);
+        Assert.Empty(dashboard.Developers.Rows);
+        Assert.Equal(2, dashboard.Timeline.Count);
+        Assert.Contains("value=\"2026-09\" selected", DeveloperMetrics.DashboardHtml(dashboard));
+    }
+
+    [Fact]
     public void PullRequestWithoutCreatorIsCountedAsUnattributed()
     {
         var a = Pr(1) with { CreatedBy = null! };
@@ -100,7 +131,7 @@ public sealed class DeveloperMetricsCommandTests
     }
 
     [Fact]
-    public async Task DevelopersFlagFetchesThreadsAndAddsSectionToJson()
+    public async Task DevelopersFlagFetchesThreadsAndReturnsDedicatedJson()
     {
         var now = DateTimeOffset.UtcNow;
         string D(TimeSpan ago) => (now - ago).ToString("O");
@@ -141,7 +172,12 @@ public sealed class DeveloperMetricsCommandTests
         var output = writer.ToString();
         Assert.DoesNotContain("secret body", output);
         Assert.DoesNotContain("example.test", output, StringComparison.OrdinalIgnoreCase);
-        var developers = System.Text.Json.Nodes.JsonNode.Parse(output)!["developers"]!;
+        var root = System.Text.Json.Nodes.JsonNode.Parse(output)!;
+        Assert.Equal("ado.developer-metrics/v1", (string?)root["format"]);
+        Assert.Null(root["pullRequests"]);
+        Assert.Null(root["tests"]);
+        Assert.Null(root["opened"]);
+        var developers = root["developers"]!;
         Assert.Equal(2, (int)developers["scopedPrs"]!);
         Assert.Equal(1, (int)developers["discussionSourcesUnavailable"]!);
         Assert.Equal(0, (int)developers["commitSourcesUnavailable"]!);
@@ -150,6 +186,26 @@ public sealed class DeveloperMetricsCommandTests
         Assert.Equal(2, rows.Where(r => (string?)r!["developer"] == "Alice").Sum(r => (int)r!["merged"]!));
         Assert.Equal(1, rows.Where(r => (string?)r!["developer"] == "Bob").Sum(r => (int)r!["peerComments"]!));
         Assert.Equal(0, (int)developers["unverifiedIdentities"]!);
+    }
+
+    [Fact]
+    public async Task AreaDeveloperModeSkipsCoverageAndInventory()
+    {
+        // Empty project is sufficient to verify the developer path does not query WIQL or test plans.
+        var handler = new RoutingHandler(url => url.Contains("/git/pullrequests")
+            ? StubHandler.Json("""{"value":[]}""")
+            : throw new InvalidOperationException("Unexpected API request: " + url));
+        var ctx = new Context(Args.Parse(["metrics", "--area", "Platform", "--project", "Platform",
+            "--developers", "--format", "html"]), new Config(), new AdoClient("https://tfs", "pat", handler: handler));
+        var original = Console.Out;
+        using var writer = new StringWriter();
+        try { Console.SetOut(writer); Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx)); }
+        finally { Console.SetOut(original); }
+        Assert.NotEmpty(handler.Urls);
+        Assert.All(handler.Urls, url => Assert.Contains("/git/pullrequests", url));
+        Assert.Contains("Developer contribution by month", writer.ToString());
+        Assert.DoesNotContain("Tests &amp; coverage", writer.ToString());
+        Assert.DoesNotContain("Pull requests in scope", writer.ToString());
     }
 
     [Fact]

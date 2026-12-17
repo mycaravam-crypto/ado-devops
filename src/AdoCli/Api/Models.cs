@@ -13,7 +13,18 @@ public sealed record ProjectRef(string Name);
 
 public sealed record Repository(Guid Id, string Name, string? DefaultBranch, string? RemoteUrl, string? WebUrl, ProjectRef Project);
 
-public sealed record IdentityRef(string DisplayName);
+public sealed record IdentityRef(string DisplayName)
+{
+    /// <summary>Opaque identity id; kept as text so an unexpected id format never breaks deserializing other commands.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Id { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UniqueName { get; init; }
+}
+
+public sealed record PrComment(int Id, IdentityRef? Author, DateTimeOffset? PublishedDate,
+    string? CommentType, bool IsDeleted = false);
+public sealed record PrThread(int Id, List<PrComment>? Comments, bool IsDeleted = false);
 
 /// <summary>Vote: 10 approved, 5 approved with suggestions, 0 none, -5 waiting for author, -10 rejected.</summary>
 public sealed record Reviewer(string DisplayName, int Vote);

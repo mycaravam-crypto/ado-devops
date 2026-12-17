@@ -293,12 +293,15 @@ public static class Help
         ado metrics - development KPIs for an Azure DevOps Area Path
 
         Usage:
-          ado metrics --area <path> [--months 12] [--format html|json] [--output file]
-          ado metrics --scope repository --repo <name> [--months 12] [--format html|json] [--output file]
+          ado metrics --area <path> [--months 12] [--developers] [--format html|json] [--output file]
+          ado metrics --scope repository --repo <name> [--months 12] [--developers] [--format html|json] [--output file]
 
         PRs are attributed only through linked work items in the selected Area Path
         or its descendants. Unlinked PRs are excluded. Closed includes abandoned PRs.
         Use --scope repository to include all PRs in a named repository without Area Path filtering.\n        Progress messages are written to stderr (safe for JSON/HTML on stdout).\n        Monthly counts and elapsed closure time use UTC dates.
+
+        --developers adds observed contributor/month activity and PR discussion metrics.
+        Counts are not individual productivity or quality scores; restrict access to the report.
 
         Examples:
           ado metrics --area "Product\\ALPHA" --months 12 --format html --output metrics.html

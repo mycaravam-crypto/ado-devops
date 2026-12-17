@@ -107,6 +107,10 @@ public sealed class AdoClient
         return all;
     }
 
+    /// <summary>Read PR discussion threads; comment text is deliberately not retained by the model.</summary>
+    public async Task<List<PrThread>> GetPullRequestThreadsAsync(PullRequest pr) =>
+        (await SendAsync<ListResponse<PrThread>>(HttpMethod.Get, PullRequestUrl(pr, "/threads"))).Value;
+
     public async Task<List<int>> GetPullRequestWorkItemIdsAsync(PullRequest pr) =>
         (await SendAsync<ListResponse<ResourceRef>>(HttpMethod.Get, PullRequestUrl(pr, "/workitems"))).Value.Select(r => int.Parse(r.Id)).Order().ToList();
 

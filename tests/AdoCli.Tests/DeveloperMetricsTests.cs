@@ -1,0 +1,171 @@
+namespace AdoCli.Tests;
+
+using AdoCli.Api;
+using AdoCli.Cli;
+using Xunit;
+
+public sealed class DeveloperMetricsTests
+{
+    static readonly DateTimeOffset Now = new(2026, 10, 15, 0, 0, 0, TimeSpan.Zero);
+    static readonly IdentityRef Alice = new("Alice") { Id = "00000000-0000-0000-0000-000000000001", UniqueName = "alice@example.test" };
+    static readonly IdentityRef Bob = new("Bob") { Id = "00000000-0000-0000-0000-000000000002", UniqueName = "bob@example.test" };
+    static readonly Repository Repo = new(Guid.Empty, "repo", null, null, null, new ProjectRef("Project"));
+    static PullRequest Pr(int id) => new(id, "Title", null, "completed", Alice, Repo,
+        "refs/heads/feature", "refs/heads/main", null, null, null, Now.AddDays(-20), Now.AddDays(-10));
+    static DevelopmentMetrics.Report Report(params PullRequest[] prs) =>
+        DevelopmentMetrics.Aggregate("Project", "Area", 2, Now, prs, 0);
+
+    [Fact]
+    public void AttributesIndependentEventsByMonthAndDeduplicatesCommits()
+    {
+        var a = Pr(1);
+        var b = Pr(2);
+        var commit = new Commit("abc", null, new GitUser("Git Bob", Now.AddDays(-18).UtcDateTime, Bob.UniqueName));
+        var threads = new List<PrThread> { new(1, [
+            new(1, Bob, Now.AddDays(-4), "text"), new(2, Bob, Now.AddDays(-3), "text"),
+            new(3, Alice, Now.AddDays(-2), "text"), new(4, Bob, Now, "system"),
+            new(5, Bob, Now, "text", true), new(6, Bob, Now.AddDays(1), "text")
+        ]) };
+        var result = DeveloperMetrics.Aggregate(Report(a,b),
+            [new(a,[commit],threads),new(b,[commit],[])]);
+        var aliceSep = Assert.Single(result.Rows, r => r.Developer == "Alice" && r.Month == "2026-09");
+        var aliceOct = Assert.Single(result.Rows, r => r.Developer == "Alice" && r.Month == "2026-10");
+        var bobSep = Assert.Single(result.Rows, r => r.Developer == "Bob" && r.Month == "2026-09");
+        var bobOct = Assert.Single(result.Rows, r => r.Developer == "Bob" && r.Month == "2026-10");
+        Assert.Equal(2, aliceSep.Opened);
+        Assert.Equal(2, aliceOct.Merged);
+        Assert.Equal(10, aliceOct.MedianMergeDays);
+        Assert.Equal(1, aliceOct.Comments);
+        Assert.Equal(0, aliceOct.PeerComments);
+        Assert.Equal(1, bobSep.Commits);
+        Assert.Equal(2, bobOct.Comments);
+        Assert.Equal(2, bobOct.PeerComments);
+        Assert.Equal(1, bobOct.PeerPrs);
+        Assert.True(bobOct.Partial);
+    }
+
+    [Fact]
+    public void MissingSourcesAreReportedAndUnknownGitIdentityIsNotJoinedByName()
+    {
+        var a = Pr(1);
+        var b = Pr(2);
+        var result = DeveloperMetrics.Aggregate(Report(a,b),
+            [new(a,null,null),new(b,[new Commit("x", null, new GitUser("Alice", Now.UtcDateTime,"different@example.test"))],[])]);
+        Assert.Equal(1, result.CommitSourcesUnavailable);
+        Assert.Equal(1, result.DiscussionSourcesUnavailable);
+        Assert.Equal(1, result.UnverifiedIdentities);
+        Assert.Equal(0, result.Rows.Where(r => r.Developer == "Alice").Sum(r => r.Commits));
+        Assert.Equal(1, result.Rows.Where(r => r.Developer.Contains("unverified identity")).Sum(r => r.Commits));
+        var html = DevelopmentMetrics.Html(Report(a,b) with { Developers = result });
+        Assert.Contains("developer-metrics", html);
+        Assert.Contains("dev-month", html);
+        Assert.DoesNotContain("different@example.test", html);
+    }
+
+    [Fact]
+    public void HtmlEscapesContributorLabelsAndHandlesEmptyScope()
+    {
+        var a = Pr(1) with { CreatedBy = new IdentityRef("<script>bad</script>") };
+        var summary = DeveloperMetrics.Aggregate(Report(a), [new(a,[],[])]);
+        var html = DeveloperMetrics.Html(summary);
+        Assert.Contains("&lt;script&gt;bad&lt;/script&gt;", html);
+        Assert.DoesNotContain("<script>bad</script>", html);
+        Assert.Contains("<option value=\"&lt;script&gt;bad&lt;/script&gt; (unverified identity)\">", html);
+        Assert.Empty(DeveloperMetrics.Aggregate(Report(), []).Rows);
+    }
+
+    [Fact]
+    public void PullRequestWithoutCreatorIsCountedAsUnattributed()
+    {
+        var a = Pr(1) with { CreatedBy = null! };
+        var result = DeveloperMetrics.Aggregate(Report(Pr(2)), [new(a, [], [])]);
+        Assert.Empty(result.Rows);
+        Assert.Equal(2, result.UnattributedEvents);
+    }
+}
+
+[Collection("Console output tests")]
+public sealed class DeveloperMetricsCommandTests
+{
+    /// <summary>Routes requests by URL, since commits and threads of a PR are fetched concurrently.</summary>
+    sealed class RoutingHandler(Func<string, HttpResponseMessage> route) : HttpMessageHandler
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Urls { get; } = new();
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var url = request.RequestUri!.ToString();
+            Urls.Enqueue(url);
+            return Task.FromResult(route(url));
+        }
+    }
+
+    [Fact]
+    public async Task DevelopersFlagFetchesThreadsAndAddsSectionToJson()
+    {
+        var now = DateTimeOffset.UtcNow;
+        string D(TimeSpan ago) => (now - ago).ToString("O");
+        const string Repo = """{"id":"22222222-2222-2222-2222-222222222222","name":"backend","project":{"name":"Platform"}}""";
+        const string Alice = """{"displayName":"Alice","id":"aaaaaaaa-0000-0000-0000-000000000001","uniqueName":"Alice@Example.test"}""";
+        const string Bob = """{"displayName":"Bob","id":"bbbbbbbb-0000-0000-0000-000000000002","uniqueName":"bob@example.test"}""";
+        string Pr(int id) => $$"""
+            {"pullRequestId":{{id}},"title":"T{{id}}","status":"completed","createdBy":{{Alice}},"repository":{{Repo}},
+             "sourceRefName":"refs/heads/f{{id}}","targetRefName":"refs/heads/main",
+             "creationDate":"{{D(TimeSpan.FromHours(30))}}","closedDate":"{{D(TimeSpan.FromHours(6))}}"}
+            """;
+        var commits = $$$"""
+            {"value":[{"commitId":"abc","author":{"name":"alice git","email":"alice@example.test","date":"{{{D(TimeSpan.FromHours(20))}}}"}}]}
+            """;
+        var threads = $$"""
+            {"value":[{"id":1,"comments":[
+              {"id":1,"author":{{Bob}},"publishedDate":"{{D(TimeSpan.FromHours(10))}}","commentType":"text","content":"secret body"},
+              {"id":2,"author":{{Bob}},"publishedDate":"{{D(TimeSpan.FromHours(9))}}","commentType":"system"}]}]}
+            """;
+        var handler = new RoutingHandler(url =>
+            url.Contains("/pullrequests/8/threads") ? new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden) :
+            url.Contains("/threads") ? StubHandler.Json(threads) :
+            url.Contains("/commits") ? StubHandler.Json(commits) :
+            StubHandler.Json($$"""{"value":[{{Pr(7)}},{{Pr(8)}}]}"""));
+        var ctx = new Context(Args.Parse(["metrics", "--scope", "repository", "--repo", "backend", "--project", "Platform",
+            "--months", "3", "--developers", "--format", "json"]), new Config(), new AdoClient("https://tfs", "pat", handler: handler));
+
+        var original = Console.Out;
+        using var writer = new StringWriter();
+        try
+        {
+            Console.SetOut(writer);
+            Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx));
+        }
+        finally { Console.SetOut(original); }
+
+        Assert.Contains(handler.Urls, u => u.Contains("/pullrequests/7/threads"));
+        var output = writer.ToString();
+        Assert.DoesNotContain("secret body", output);
+        Assert.DoesNotContain("example.test", output, StringComparison.OrdinalIgnoreCase);
+        var developers = System.Text.Json.Nodes.JsonNode.Parse(output)!["developers"]!;
+        Assert.Equal(2, (int)developers["scopedPrs"]!);
+        Assert.Equal(1, (int)developers["discussionSourcesUnavailable"]!);
+        Assert.Equal(0, (int)developers["commitSourcesUnavailable"]!);
+        var rows = developers["rows"]!.AsArray();
+        Assert.Equal(1, rows.Where(r => (string?)r!["developer"] == "Alice").Sum(r => (int)r!["commits"]!));
+        Assert.Equal(2, rows.Where(r => (string?)r!["developer"] == "Alice").Sum(r => (int)r!["merged"]!));
+        Assert.Equal(1, rows.Where(r => (string?)r!["developer"] == "Bob").Sum(r => (int)r!["peerComments"]!));
+        Assert.Equal(0, (int)developers["unverifiedIdentities"]!);
+    }
+
+    [Fact]
+    public async Task WithoutDevelopersFlagNoThreadsAreFetchedAndJsonIsUnchanged()
+    {
+        const string Repo = """{"id":"22222222-2222-2222-2222-222222222222","name":"backend","project":{"name":"Platform"}}""";
+        var created = DateTimeOffset.UtcNow.AddHours(-2).ToString("O");
+        var handler = new RoutingHandler(url => url.Contains("/commits") ? StubHandler.Json("""{"value":[]}""") :
+            StubHandler.Json($$"""{"value":[{"pullRequestId":1,"title":"T","status":"active","createdBy":{"displayName":"A"},"repository":{{Repo}},"sourceRefName":"refs/heads/f","targetRefName":"refs/heads/main","creationDate":"{{created}}"}]}"""));
+        var ctx = new Context(Args.Parse(["metrics", "--scope", "repository", "--repo", "backend", "--project", "Platform", "--format", "json"]),
+            new Config(), new AdoClient("https://tfs", "pat", handler: handler));
+        var original = Console.Out;
+        using var writer = new StringWriter();
+        try { Console.SetOut(writer); Assert.Equal(0, await DevelopmentMetrics.RunAsync(ctx)); }
+        finally { Console.SetOut(original); }
+        Assert.DoesNotContain(handler.Urls, u => u.Contains("/threads"));
+        Assert.Null(System.Text.Json.Nodes.JsonNode.Parse(writer.ToString())!["developers"]);
+    }
+}

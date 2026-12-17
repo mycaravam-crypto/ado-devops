@@ -116,6 +116,7 @@ public static partial class DevelopmentMetrics
         return links.Complete ? await CollectScopedTestMetricsAsync(client, project, links, cases, "area", progress, stageProgress) : null;
     }
 
+    /// <summary>Calculate current story readiness and project test plan assignment using verified test links and directly scoped test cases.</summary>
     private static async Task<TestMetrics> CollectScopedTestMetricsAsync(AdoClient client, string project,
         StoryTestLinks links, IReadOnlyCollection<int> directCaseIds, string scopeLabel,
         Action<string>? progress, Action<string, int, int>? stageProgress)

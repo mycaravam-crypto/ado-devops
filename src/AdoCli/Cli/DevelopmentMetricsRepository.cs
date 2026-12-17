@@ -14,7 +14,7 @@ public static partial class DevelopmentMetrics
     }
 
     /// <summary>Repository work item attribution uses explicit links from all historical PRs.
-    /// The rolling PR window affects only PR metrics, not annual achievements or current coverage.</summary>
+    /// Include verified story-linked test cases using the optional shared classifier. The rolling PR window affects only PR metrics.</summary>
     public static async Task<Report> CollectRepositoryMetricsAsync(AdoClient client, Report report,
         IEnumerable<PullRequest> history, IEnumerable<PullRequest> candidates,
         Action<string>? progress = null, Action<string, int, int>? stageProgress = null,

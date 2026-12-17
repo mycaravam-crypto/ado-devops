@@ -29,7 +29,7 @@ public static partial class DevelopmentMetrics
     private const int AchievementQueryPageSize = 20000;
 
     /// <summary>Count each visible, currently scoped work item once by UTC creation year and current type.
-    /// No dependence on the PR report's rolling month window.</summary>
+    /// The optional classifier normalizes localized names while preserving original type counts; the PR month window does not apply.</summary>
     public static AnnualAchievements AggregateYearlyAchievements(DateTimeOffset generatedAt,
         IEnumerable<int> scopedIds, IEnumerable<WorkItem> items, bool queryComplete = true,
         WorkItemTypeClassifier? classifier = null)
@@ -72,7 +72,7 @@ public static partial class DevelopmentMetrics
     }
 
     /// <summary>Read current area membership with ID keyset pagination (WIQL has a 20,000-item limit)
-    /// and fetch only the fields needed for annual creation counts.</summary>
+    /// and fetch only the fields needed for annual creation counts, using an optional shared type classifier.</summary>
     public static async Task<AnnualAchievements> CollectYearlyAchievementsAsync(AdoClient client,
         string project, string area, DateTimeOffset generatedAt, Action<string, int, int>? stageProgress = null,
         WorkItemTypeClassifier? classifier = null)
@@ -82,6 +82,7 @@ public static partial class DevelopmentMetrics
             with { Detection = new(ids.Count, 0, 0, 0, 0) };
     }
 
+    /// <summary>Discover current area membership with stable ID pagination and retrieve annual reporting fields in bounded batches.</summary>
     private static async Task<(HashSet<int> Ids, List<WorkItem> Items, bool Complete)> CollectAreaAchievementItemsAsync(
         AdoClient client, string project, string area, Action<string, int, int>? stageProgress)
     {

@@ -884,7 +884,12 @@ public static partial class DevelopmentMetrics
             Console.Error.WriteLine($"Warning: discussion threads unavailable for {threadErrors} PRs; comment counts are lower bounds.");
         if (includeDevelopers)
         {
-            var dashboard = DeveloperMetrics.CreateDashboard(report, developerInputs);
+            Console.Error.WriteLine("Collecting work item contribution history...");
+            var workItems = await WorkItemContributionMetrics.CollectAsync(ctx.Client, report, scope == "area" ? area : null,
+                matched, ctx.Args.Get("--workitem-types"), ctx.Args.Get("--resolved-states"), ctx.Args.Get("--closed-states"));
+            if (workItems.Unavailable > 0)
+                Console.Error.WriteLine($"Warning: {workItems.Unavailable} work item sources unavailable; observed counts may be incomplete.");
+            var dashboard = DeveloperMetrics.CreateDashboard(report, developerInputs, workItems);
             Console.Error.WriteLine($"Rendering {format.ToUpperInvariant()} developer report...");
             return WriteOutput(ctx, format == "json"
                 ? JsonSerializer.Serialize(dashboard, Json.Options) + "\n" : DeveloperMetrics.DashboardHtml(dashboard));

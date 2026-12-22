@@ -100,6 +100,8 @@ public sealed record WorkItemRelation(string Rel, string Url);
 
 public sealed record WorkItemRef(int Id);
 
+public sealed record WorkItemTypeInfo(string Name, string? ReferenceName);
+
 public sealed record WiqlResult(List<WorkItemRef> WorkItems);
 
 /// <summary>

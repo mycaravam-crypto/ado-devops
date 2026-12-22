@@ -149,6 +149,10 @@ public sealed class AdoClient
         return (await SendAsync<ListResponse<GitCommit>>(HttpMethod.Get, url)).Value?.FirstOrDefault();
     }
 
+    /// <summary>Project work item type metadata, including reference names when exposed by the server.</summary>
+    public async Task<List<WorkItemTypeInfo>> GetWorkItemTypesAsync(string project) =>
+        (await SendAsync<ListResponse<WorkItemTypeInfo>>(HttpMethod.Get, Url(project, "wit/workitemtypes"))).Value;
+
     public Task<WorkItem> GetWorkItemAsync(int id) =>
         SendAsync<WorkItem>(HttpMethod.Get, Url(null, $"wit/workitems/{id}"));
 

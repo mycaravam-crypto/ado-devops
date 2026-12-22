@@ -94,6 +94,32 @@ public sealed class DevelopmentMetricsAchievementsTests
     }
 
     [Fact]
+    public void LocalizedAndCustomNamesNormalizeWithoutLosingRawTypes()
+    {
+        var classifier = new WorkItemTypeClassifier(
+            [new("Renamed defect", "Microsoft.VSTS.WorkItemTypes.Bug")], "Prüffall=Test Case");
+        var data = DevelopmentMetrics.AggregateYearlyAchievements(Now, [1, 2, 3, 4, 5, 6, 7],
+            [Item(1, "Fehler", "2026-01-01T00:00:00Z"), Item(2, "Bug", "2026-01-01T00:00:00Z"),
+             Item(3, "Aufgabe", "2026-01-01T00:00:00Z"), Item(4, "Testfall", "2026-01-01T00:00:00Z"),
+             Item(5, "Prüffall", "2026-01-01T00:00:00Z"), Item(6, "Renamed defect", "2026-01-01T00:00:00Z"),
+             Item(7, "Custom", "2026-01-01T00:00:00Z")], classifier: classifier);
+        var row = Assert.Single(data.Years);
+        Assert.Equal(7, row.WorkItemsCreated);
+        Assert.Equal(3, row.CreatedByType["Bug"]);
+        Assert.Equal(1, row.CreatedByType["Task"]);
+        Assert.Equal(2, row.CreatedByType["Test Case"]);
+        Assert.Equal(1, row.CreatedByType["Custom"]);
+        Assert.DoesNotContain("Fehler", data.WorkItemTypes);
+        Assert.Contains(data.ObservedTypes, type => type.RawType == "Fehler" && type.NormalizedType == "Bug");
+        var html = DevelopmentMetrics.YearlyAchievementsHtml(data);
+        Assert.Contains("id=\"achievement-year\"", html);
+        Assert.Contains("id=\"achievement-type\"", html);
+        Assert.Contains("achievement-partial", html);
+        Assert.Contains("Work item type detection", html);
+        Assert.Contains("data-year=\"2026\"", html);
+    }
+
+    [Fact]
     public void AnnualQueryUsesStableIdOrderWithoutChangingDefaultOrdering()
     {
         var filter = new WorkItemFilter { Everyone = true, States = ["any"], Area = "Product\\ALPHA",
